@@ -6,20 +6,14 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='upload_disabled.css') }}"></head>
 <body>
 <main>
-  <div class="guest-heading">
-    <div class="wordmark">{{ event_brand.name if event_brand else 'Photowall' }}</div>
-    {% include 'appearance_controls.html' %}
-  </div>
+  <header class="guest-bar guest-header">
+    {% include 'guest_header.html' %}
+  </header>
   {% include 'event_occasion.html' %}
   <h1>{{ t('Uploads are closed') }}</h1>
   <div class="note">
     <p class="muted">{{ source_note }}</p>
-    <div class="actions">
-      <a class="button primary" href="/wall">{{ t('Open the photo wall') }}</a>
-      <a class="button" href="/slideshow">{{ t('Slideshow') }}</a>
-      <a class="button" href="/wall?display=1">{{ t('Big screen wall') }}</a>
-      {% if show_download %}<a class="button" href="/download">{{ t('Download ZIP') }}</a>{% endif %}
-    </div>
+    {% if show_download %}<a class="button" href="/download">{{ t('Download ZIP') }}</a>{% endif %}
   </div>
   {% include 'event_links.html' %}
 </main>
