@@ -10,13 +10,10 @@
 <main id="wrap">
   <img id="slide" alt="" hidden>
   <p id="empty">{{ t('Waiting for photos…') }}</p>
-  <header class="screen-header overlay">
+  <header class="guest-bar screen-header overlay">
     <h1>{{ event_brand.name if event_brand else t('Slideshow') }}</h1>
-    <nav aria-label="{{ t('Display') }}">
-      <a class="button" href="/wall">{{ t('Guest wall') }}</a>
-      <a class="button" href="/wall?display=1">{{ t('Big screen wall') }}</a>
-      {% include 'appearance_controls.html' %}
-    </nav>
+    {% include 'appearance_controls.html' %}
+    {% include 'guest_navigation.html' %}
   </header>
   <footer class="screen-footer overlay">
     <div id="hud">
