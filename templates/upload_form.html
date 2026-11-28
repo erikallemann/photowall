@@ -6,13 +6,8 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='upload_form.css') }}"></head>
 <body>
 <main>
-  <header>
-    <a class="wordmark" href="/wall">{{ event_brand.name if event_brand else 'Photowall' }}</a>
-    <nav class="actions" aria-label="{{ t('Display') }}">
-      <a href="/wall">{{ t('Photo wall') }}</a>
-      <a href="/slideshow">{{ t('Slideshow') }}</a>
-      {% include 'appearance_controls.html' %}
-    </nav>
+  <header class="guest-bar guest-header">
+    {% include 'guest_header.html' %}
   </header>
   {% include 'event_occasion.html' %}
   <h1>{{ t('Add photos') }}</h1>

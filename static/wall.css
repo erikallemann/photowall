@@ -3,22 +3,20 @@
   margin-inline: auto;
   padding-inline: clamp(.9rem, 3vw, 2.8rem);
 }
-.wall-nav, .wall-heading, .display-nav, .wall-actions, .folder-actions {
+.wall-heading:not(.guest-bar), .wall-actions, .folder-actions {
   display: flex;
   align-items: center;
   gap: .55rem;
 }
-.wall-nav { justify-content: space-between; min-height: 4.2rem; padding-block: .5rem; border-bottom: 1px solid var(--line); }
-.wall-nav .wordmark { white-space: nowrap; }
-.wall-nav .primary { padding-inline: .6rem; font-size: .875rem; }
-.wall-heading { position: relative; justify-content: space-between; flex-wrap: wrap; padding-block: 1.45rem 1.1rem; gap: .85rem; }
+.wall-heading { position: relative; padding-block: 1.45rem 1.1rem; }
+.wall-heading:not(.guest-bar) { justify-content: space-between; flex-wrap: wrap; gap: .85rem; }
 .wall-heading h1 {
   margin: 0;
   font: 500 clamp(2.35rem, 5.5vw, 4.75rem)/1 var(--display-font);
   letter-spacing: -.055em;
 }
 #status { margin: .4rem 0 0; color: var(--muted); font-size: .875rem; }
-.display-nav, .wall-actions { flex-wrap: wrap; font-size: .875rem; }
+.wall-actions { flex-wrap: wrap; font-size: .875rem; }
 #displayOptions > summary { list-style: none; }
 #displayOptions > summary::-webkit-details-marker { display: none; }
 #displayOptions[open] > summary { border-color: var(--accent); }
@@ -140,6 +138,7 @@ body:has(.viewer[open]) { overflow: hidden; }
 .projector:fullscreen, .projector::backdrop { background: var(--paper); }
 .projector .wall-header, .projector .gallery { width: 100%; padding-inline: clamp(.65rem, 2vw, 2rem); }
 .projector .wall-heading { padding-block: .75rem; }
+.projector-actions { display: grid; justify-items: end; gap: .45rem; }
 .projector .event-occasion { margin: 0 0 .45rem; }
 .projector .wall-heading h1 { font-size: clamp(1.75rem, 3.5vw, 3.6rem); }
 .projector .gallery { display: flex; flex: 1; flex-direction: column; min-height: 0; padding-bottom: .85rem; }
@@ -159,15 +158,14 @@ body:has(.viewer[open]) { overflow: hidden; }
 }
 .projector .container:has(> .card:last-child:nth-child(-n+3)) img { object-fit: contain; }
 .projector .meta { display: none; }
-.projector:fullscreen .display-nav { display: none; }
+.projector:fullscreen :is(.view-nav, .projector-actions) { display: none; }
 
+@media (min-width: 52rem) {
+  .projector-actions { display: flex; align-items: center; }
+}
 @media (max-width: 42rem) {
   .columns { columns: 2; }
   .rows { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .wall-controls { left: auto; right: 0; }
   .projector .container { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
-@media (max-width: 24rem) {
-  .wall-heading .display-nav { gap: .35rem; }
-  .display-nav :is(.button, button) { padding-inline: .55rem; }
 }
