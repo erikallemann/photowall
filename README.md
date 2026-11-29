@@ -9,8 +9,7 @@ Photowall is a lightweight Flask application for collecting photos during an eve
 - Projector-ready slideshow with shuffle, interval control, and keyboard shortcuts.
 - Swedish and English UI with a language choice remembered for each browser.
 - Muted light and dark themes, with a theme choice remembered for each browser.
-- Admin console at `/admin` for reviewing photos and confirming PIN-protected removal.
-- ZIP export of uploaded photos with an offline gallery and captions.
+- Organizer sign-in at `/admin` for reviewing photos, confirming removal, and exporting a ZIP with an offline gallery and captions.
 
 ## Quick start (local)
 
@@ -29,7 +28,7 @@ Uploaded files are stored under `uploads/`. The folder is ignored by git and shi
 
 ## Keeping event photos
 
-Download the ZIP from `/download`, extract it, and open `index.html` in a browser.
+Sign in at `/admin`, select **Download ZIP**, extract it, and open `index.html` in a browser.
 Keep it alongside the extracted photos. The gallery works without a server or
 internet connection and includes thumbnails, existing upload captions, a photo
 viewer, keyboard navigation, a five-second slideshow, and full-screen viewing
@@ -46,9 +45,11 @@ PIN to open, so share the ZIP only with its intended recipients.
 
 Environment variables read at startup:
 
-- `ADMIN_PIN` – required header `X-Admin-Pin` on `/delete` and `/rescan`.
+- `ADMIN_PIN` – signs in to `/admin` for photo viewing, moderation and export. Scripts use `X-Admin-Pin` on `/delete`, `/rescan`, and `/download`.
 - `UPLOAD_PIN` – optional header `X-Upload-Pin` on `/upload`.
-- `VIEW_PIN` – gates the viewer pages, photo lists, direct image URLs, and ZIP export. Enter the PIN once per browser session or use `X-View-Pin` for programmatic requests.
+- `VIEW_PIN` – gates guest viewing, photo lists and direct image URLs. Enter the PIN once per browser session or use `X-View-Pin` for programmatic viewing.
+- `SECRET_KEY` – use an independent random signing secret shared by all workers. A single-process preview can use the generated process-local key.
+- `PHOTOWALL_SECURE_COOKIES` – set to `1` for an HTTPS deployment to send the session cookie with the `Secure` flag.
 - `EVENT_EXPIRES_AT` – optional viewer cutoff for a PIN-protected event, for example `2026-12-01T20:00:00Z`. Requires `VIEW_PIN` and a separate, securely generated `SECRET_KEY`. At that time, viewer pages, PIN entry, lists, photos and ZIP export return HTTP 410. File deletion is a separate operation.
 - `ALLOW_UPLOAD` – set to `1/true/on` to enable uploads; otherwise `/upload` returns HTTP 403.
 - `PHOTOWALL_DATA_DIR` – writable directory for uploads, the metadata index and temporary ZIP exports. Defaults to the application directory. Relative paths resolve from the application directory. The container uses `/data`.
@@ -104,12 +105,12 @@ journalctl --user -u photowall -f
 | `/` | GET | Upload page (shows a disabled notice when `ALLOW_UPLOAD` is false). |
 | `/wall` | GET | Masonry/grid gallery with auto refresh and lightbox viewer. |
 | `/slideshow` | GET | Fullscreen slideshow; supports `interval`, `shuffle`, `sort`, `order`, `hint` query params. |
-| `/admin` | GET | Moderation grid behind the viewer PIN when configured. Removing a photo requires the admin PIN. |
+| `/admin` | GET, POST | Organizer sign-in and moderation grid. The admin PIN starts a browser session for viewing, removal and export. |
 | `/upload` | POST | Multipart upload (`file`, optional `caption`); requires `UPLOAD_PIN` if set. |
 | `/delete` | POST | JSON body `{"name": "filename"}`; header `X-Admin-Pin`. |
 | `/rescan` | POST | Rebuild EXIF cache; header `X-Admin-Pin`. |
 | `/list` | GET | JSON listing, supports `limit`, `order`, `sort`, `before`. |
-| `/download` | GET | Streams a ZIP archive of `uploads/` (disabled when browsing an external `PHOTO_ROOT`). |
+| `/download` | GET | Streams a ZIP archive of `uploads/` for an organizer session or a valid `X-Admin-Pin`. |
 | `/uploads/<filename>` | GET | Serves stored assets. PIN-protected responses use `private, no-store`. Public assets remain cacheable. |
 
 ## Commercial MVP

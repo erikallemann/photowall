@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="{{ ui_lang }}" data-default-theme="dark"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{ t('Slideshow') }}{% if event_brand %} · {{ event_brand.name }}{% endif %}</title>
+<title>{{ t('Slideshow') }}{% if event_name %} · {{ event_name }}{% endif %}</title>
 <script src="{{ url_for('static', filename='theme.js') }}"></script>
 <link rel="stylesheet" href="{{ url_for('static', filename='guest.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='slideshow.css') }}">
@@ -11,7 +11,7 @@
   <img id="slide" alt="" hidden>
   <p id="empty">{{ t('Waiting for photos…') }}</p>
   <header class="guest-bar screen-header overlay">
-    <h1>{{ event_brand.name if event_brand else t('Slideshow') }}</h1>
+    <h1>{{ event_name or t('Slideshow') }}</h1>
     {% include 'appearance_controls.html' %}
     {% include 'guest_navigation.html' %}
   </header>

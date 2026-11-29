@@ -139,7 +139,6 @@ body:has(.viewer[open]) { overflow: hidden; }
 .projector .wall-header, .projector .gallery { width: 100%; padding-inline: clamp(.65rem, 2vw, 2rem); }
 .projector .wall-heading { padding-block: .75rem; }
 .projector-actions { display: grid; justify-items: end; gap: .45rem; }
-.projector .event-occasion { margin: 0 0 .45rem; }
 .projector .wall-heading h1 { font-size: clamp(1.75rem, 3.5vw, 3.6rem); }
 .projector .gallery { display: flex; flex: 1; flex-direction: column; min-height: 0; padding-bottom: .85rem; }
 .projector .container {

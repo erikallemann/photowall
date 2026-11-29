@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="{{ ui_lang }}" data-default-theme="dark"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ t('Admin Photowall') }}</title>
+<script src="{{ url_for('static', filename='theme.js') }}"></script>
+<link rel="stylesheet" href="{{ url_for('static', filename='guest.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='locked.css') }}"></head>
+<body>
+<main>
+  <div class="guest-heading">
+    <a class="wordmark" href="{{ url_for('root') }}">{{ event_name or 'Photowall' }}</a>
+    {% include 'appearance_controls.html' %}
+  </div>
+  <h1>{{ t('Organizer sign-in') }}</h1>
+  <div class="card">
+    {% if admin_enabled %}
+    {% if invalid_pin %}<p role="alert">{{ t('Invalid PIN') }}</p>{% endif %}
+    <form method="post" action="{{ url_for('admin') }}">
+      <input name="pin" type="password" placeholder="{{ t('Admin PIN') }}" aria-label="{{ t('Admin PIN') }}" maxlength="128" required>
+      <button class="primary" type="submit">{{ t('Sign in') }}</button>
+    </form>
+    {% else %}
+    <p>{{ t('Organizer access is unavailable.') }}</p>
+    {% endif %}
+  </div>
+</main>
+</body></html>

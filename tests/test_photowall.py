@@ -24,6 +24,9 @@ from werkzeug.datastructures import FileStorage
 import photowall
 
 
+ADMIN_HEADERS = {"X-Admin-Pin": "moderator"}
+
+
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     upload_dir = tmp_path / "uploads"
@@ -38,6 +41,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(photowall, "PHOTO_SCAN_TTL", 0)
     monkeypatch.setattr(photowall, "ALLOW_UPLOAD", False)
     monkeypatch.setattr(photowall, "UPLOAD_PIN", "")
+    monkeypatch.setattr(photowall, "ADMIN_PIN", ADMIN_HEADERS["X-Admin-Pin"])
     monkeypatch.setattr(photowall, "VIEW_PIN", "")
     monkeypatch.setattr(photowall, "EVENT_EXPIRES_AT", None)
     monkeypatch.setattr(photowall, "METADB_PATH", metadb_path)
@@ -78,6 +82,8 @@ def test_home_wall_and_slideshow_render(client):
 def test_guest_views_share_navigation_order_and_current_link(client, monkeypatch, path, current):
     monkeypatch.setattr(photowall, "ALLOW_UPLOAD", True)
     monkeypatch.setattr(photowall, "DEFAULT_UI_LANGUAGE", "en")
+    if path == "/admin":
+        client.post("/admin", data={"pin": "moderator"})
     html = client.get(path).get_data(as_text=True)
     nav = re.search(r'<nav class="view-nav"[^>]*>(.*?)</nav>', html, re.DOTALL)
     assert nav
@@ -102,7 +108,6 @@ def test_closed_uploads_use_home_in_guest_navigation(client):
     [
         ("/wall?display=1", 'class="projector"'),
         ("/slideshow?interval=8", 'id="slide"'),
-        ("/admin", 'id="actionStatus"'),
     ],
 )
 def test_view_pin_preserves_requested_display(client, monkeypatch, path, display_markup):
@@ -148,13 +153,13 @@ def test_language_toggle_preserves_display_query_and_view_access(client, monkeyp
 def test_language_default_and_swedish_archive(client, monkeypatch):
     monkeypatch.setattr(photowall, "DEFAULT_UI_LANGUAGE", "sv")
     assert "Uppladdningen är stängd" in client.get("/").get_data(as_text=True)
-    assert "Administration" in client.get("/admin").get_data(as_text=True)
-    archive_response = client.get("/download")
+    assert "Logga in som arrangör" in client.get("/admin").get_data(as_text=True)
+    archive_response = client.get("/download", headers=ADMIN_HEADERS)
     with zipfile.ZipFile(io.BytesIO(archive_response.get_data())) as archive:
         gallery = archive.read("index.html").decode("utf-8")
     assert '<html lang="sv">' in gallery
     assert "Evenemangsfoton" in gallery
-    assert archive_response.vary == {"Cookie"}
+    assert archive_response.vary == {"Cookie", "X-Admin-Pin"}
 
 
 def test_moderated_photo_disappears_from_media_list_and_new_zip(client, monkeypatch):
@@ -175,8 +180,67 @@ def test_moderated_photo_disappears_from_media_list_and_new_zip(client, monkeypa
 
     assert client.get("/uploads/remove.jpg").status_code == 404
     assert [photo["name"] for photo in client.get("/list").get_json()["items"]] == ["keep.jpg"]
-    with zipfile.ZipFile(io.BytesIO(client.get("/download").get_data())) as archive:
+    with zipfile.ZipFile(io.BytesIO(client.get("/download", headers=ADMIN_HEADERS).get_data())) as archive:
         assert set(archive.namelist()) == {"keep.jpg", "index.html"}
+
+
+def test_admin_sign_in_unlocks_view_delete_and_export_with_one_pin(client, monkeypatch):
+    monkeypatch.setattr(photowall, "VIEW_PIN", "viewer")
+    _seed_image("sample.jpg")
+    locked = client.get("/admin")
+    assert locked.status_code == 200
+    assert "Organizer sign-in" in locked.get_data(as_text=True)
+    assert locked.cache_control.private and locked.cache_control.no_store
+    assert client.post("/admin", data={"pin": "viewer"}).status_code == 403
+    assert client.get("/list").status_code == 403
+    assert client.get("/download", headers={"X-View-Pin": "viewer"}).status_code == 403
+    assert client.post("/admin", data={"pin": "moderator"}).status_code == 303
+
+    page = client.get("/admin").get_data(as_text=True)
+    assert 'href="/download"' in page
+    assert client.get("/list").status_code == 200
+    assert client.get("/uploads/sample.jpg").status_code == 200
+    assert client.get("/download").status_code == 200
+    assert client.post("/delete", json={"name": "sample.jpg"}).status_code == 403
+    assert client.post("/admin/sign-out").status_code == 403
+    with client.session_transaction() as session:
+        csrf = session["admin_csrf"]
+        assert "view_ok" not in session
+    assert client.post("/delete", json={"name": "sample.jpg"}, headers={"X-CSRF-Token": csrf}).status_code == 204
+    assert client.post("/admin/sign-out", data={"csrf": csrf}).status_code == 303
+    assert client.get("/download").status_code == 403
+    assert client.get("/list").status_code == 403
+
+
+def test_admin_access_is_unavailable_without_admin_pin(client, monkeypatch):
+    monkeypatch.setattr(photowall, "ADMIN_PIN", "")
+    assert client.get("/admin").status_code == 403
+    assert client.get("/download", headers=ADMIN_HEADERS).status_code == 403
+
+
+def test_rotating_admin_pin_revokes_existing_admin_session(client, monkeypatch):
+    assert client.post("/admin", data={"pin": "moderator"}).status_code == 303
+    monkeypatch.setattr(photowall, "ADMIN_PIN", "new-moderator")
+    assert client.get("/download").status_code == 403
+    assert "Organizer sign-in" in client.get("/admin").get_data(as_text=True)
+
+
+def test_admin_session_uses_secure_cookie_in_https_and_expires(client, monkeypatch):
+    monkeypatch.setitem(photowall.app.config, "SESSION_COOKIE_SECURE", True)
+    now = int(time.time())
+    monkeypatch.setattr(photowall, "time", SimpleNamespace(time=lambda: now, strftime=time.strftime))
+    https = "https://localhost"
+    signed_in = client.post("/admin", data={"pin": "moderator"}, base_url=https)
+    assert signed_in.status_code == 303
+    cookie = signed_in.headers["Set-Cookie"]
+    assert all(flag in cookie for flag in ("Secure", "HttpOnly", "SameSite=Lax"))
+    assert "moderator" not in cookie
+    assert client.get("/download", base_url=https).status_code == 200
+
+    now += photowall.ADMIN_SESSION_SECONDS
+    expired = client.get("/download", base_url=https)
+    assert expired.status_code == 403
+    assert expired.cache_control.private and expired.cache_control.no_store
 
 
 def test_language_preference_rejects_unknown_language_and_external_redirect(client):
@@ -186,36 +250,28 @@ def test_language_preference_rejects_unknown_language_and_external_redirect(clie
     assert switched.headers["Location"] == "/wall"
 
 
-@pytest.mark.parametrize(
-    ("language", "occasion", "date"),
-    [
-        ("sv", "Disputationsfest", "4 december 2026"),
-        ("en", "Dissertation party", "4 December 2026"),
-    ],
-)
-def test_matildasdag_branding_on_guest_views(client, monkeypatch, language, occasion, date):
+@pytest.mark.parametrize("language", ["sv", "en"])
+def test_matildasdag_branding_on_guest_views(client, monkeypatch, language):
     monkeypatch.setattr(photowall, "DEFAULT_UI_LANGUAGE", language)
     monkeypatch.setattr(photowall, "ALLOW_UPLOAD", True)
     monkeypatch.setattr(photowall, "EVENT_BRAND", "")
-    assert "Matildas dag" not in client.get("/").get_data(as_text=True)
+    assert "Matildas Dag" not in client.get("/").get_data(as_text=True)
 
     monkeypatch.setattr(photowall, "EVENT_BRAND", "matildasdag")
     landing = client.get("/").get_data(as_text=True)
-    for clue in (
-        "Matildas dag",
-        occasion,
-        date,
-        "https://liu.se/medarbetare/matho88",
-        "https://doi.org/10.3384/9789181184785",
-    ):
-        assert clue in landing
-    for path in ("/wall", "/wall?display=1", "/slideshow"):
-        assert "Matildas dag" in client.get(path).get_data(as_text=True)
-    assert "Matildas dag" not in client.get("/admin").get_data(as_text=True)
+    assert "Matildas Dag" in landing
+    assert "dissertation" not in landing.lower()
+    assert "Disputationsfest" not in landing
+    for path in ("/", "/wall", "/wall?display=1", "/slideshow"):
+        page = client.get(path).get_data(as_text=True)
+        assert "Matildas Dag" in page
+        assert 'href="/download"' not in page
+    monkeypatch.setattr(photowall, "ALLOW_UPLOAD", False)
+    assert 'href="/download"' not in client.get("/").get_data(as_text=True)
 
     monkeypatch.setattr(photowall, "VIEW_PIN", "viewer")
     locked = client.get("/").get_data(as_text=True)
-    assert occasion in locked
+    assert "Matildas Dag" in locked
     assert 'id="uploadForm"' not in locked
 
 
@@ -305,7 +361,8 @@ def test_viewer_access_ends_at_event_deadline(client, monkeypatch):
     tile_url = f"{item['url']}?v={item['ts']}"
     assert original.status_code == 200
     assert client.get(tile_url).data == original.data
-    archive = client.get("/download")
+    assert client.get("/download").status_code == 403
+    archive = client.get("/download", headers=ADMIN_HEADERS)
     assert archive.status_code == 200
     assert archive.headers["Cache-Control"] == "private, no-store"
 
@@ -336,6 +393,8 @@ def test_viewer_access_ends_at_event_deadline(client, monkeypatch):
     ],
 )
 def test_pages_render_expected_html_and_css_links(client, path, title, css_path):
+    if path == "/admin":
+        client.post("/admin", data={"pin": "moderator"})
     response = client.get(path)
 
     assert response.status_code == 200
@@ -377,6 +436,7 @@ def test_upload_enabled_home_page_links_upload_form_css(client, monkeypatch):
 
 
 def test_admin_page_links_admin_javascript(client):
+    client.post("/admin", data={"pin": "moderator"})
     response = client.get("/admin")
 
     assert response.status_code == 200
@@ -419,8 +479,7 @@ def test_admin_javascript_is_served(client):
     js = response.get_data(as_text=True)
     assert "/list" in js
     assert "/delete" in js
-    assert "X-Admin-Pin" in js
-    assert "localStorage" in js
+    assert "X-CSRF-Token" in js
 
 
 def test_slideshow_javascript_is_served(client):
@@ -861,7 +920,7 @@ def test_upload_cleans_up_after_interrupted_staging(upload_client, monkeypatch):
 def test_download_returns_zip_for_default_uploads_folder(client):
     _seed_image("1700000000000-abcdef-party.jpg")
 
-    response = client.get("/download")
+    response = client.get("/download", headers=ADMIN_HEADERS)
 
     assert response.status_code == 200
     assert response.mimetype == "application/zip"
@@ -900,7 +959,7 @@ def test_download_gallery_has_local_links_and_escaped_captions(client):
             if tag == "script":
                 self.scripts.append(attrs)
 
-    response = client.get("/download")
+    response = client.get("/download", headers=ADMIN_HEADERS)
     with zipfile.ZipFile(io.BytesIO(response.data)) as zf:
         assert set(zf.namelist()) == {*names, "index.html"}
         html = zf.read("index.html").decode("utf-8")
@@ -919,17 +978,18 @@ def test_download_gallery_has_local_links_and_escaped_captions(client):
 
 
 def test_download_empty_gallery(client):
-    response = client.get("/download")
+    response = client.get("/download", headers=ADMIN_HEADERS)
     with zipfile.ZipFile(io.BytesIO(response.data)) as zf:
         assert zf.namelist() == ["index.html"]
         assert "No photos in this export." in zf.read("index.html").decode("utf-8")
 
 
-def test_download_still_requires_view_access(client, monkeypatch):
+def test_download_rejects_guest_viewer_session(client, monkeypatch):
     monkeypatch.setattr(photowall, "VIEW_PIN", "private")
+    client.post("/enter", data={"pin": "private"})
     assert client.get("/download").status_code == 403
 
 
 def test_download_still_rejects_external_photo_root(client, monkeypatch, tmp_path):
     monkeypatch.setattr(photowall, "PHOTO_DIR", tmp_path / "external")
-    assert client.get("/download").status_code == 409
+    assert client.get("/download", headers=ADMIN_HEADERS).status_code == 409

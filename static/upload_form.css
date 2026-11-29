@@ -41,4 +41,3 @@ input::file-selector-button {
 }
 #uploadIssues li + li { margin-top: .3rem; }
 #uploadSubmit:disabled { opacity: .7; cursor: progress; }
-.archive { display: inline-block; margin-top: 1rem; font-size: .85rem; }

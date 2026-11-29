@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="{{ ui_lang }}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{{ t('Upload Photos') }}{% if event_brand %} · {{ event_brand.name }}{% endif %}</title>
+<title>{{ t('Upload Photos') }}{% if event_name %} · {{ event_name }}{% endif %}</title>
 <script src="{{ url_for('static', filename='theme.js') }}"></script>
 <link rel="stylesheet" href="{{ url_for('static', filename='guest.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='upload_disabled.css') }}"></head>
@@ -9,12 +9,9 @@
   <header class="guest-bar guest-header">
     {% include 'guest_header.html' %}
   </header>
-  {% include 'event_occasion.html' %}
   <h1>{{ t('Uploads are closed') }}</h1>
   <div class="note">
     <p class="muted">{{ source_note }}</p>
-    {% if show_download %}<a class="button" href="/download">{{ t('Download ZIP') }}</a>{% endif %}
   </div>
-  {% include 'event_links.html' %}
 </main>
 </body></html>
