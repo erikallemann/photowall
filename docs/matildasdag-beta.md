@@ -1,17 +1,17 @@
-# Matildas dag beta on 4 December 2026
+# Matildas Dag beta on 4 December 2026
 
 The expected attendance is 60–70 people. Run the beta as one standalone Photowall event on `erik.roxen.com`, with `matildasdag.se` as the guest hostname. Use a separate service and data directory for the rehearsal. The commercial hosting comparison can resume after the event.
 
 ## Prepare on erik.roxen.com
 
-1. Inspect the current service, reverse proxy, DNS/TLS and available disk. Record the running revision and the rollback commands before making changes. Use `origin/codex/matildasdag-navigation` as the app candidate and this branch for the rehearsal tools. When updating an existing rehearsal instance, retain its data directory and sample photos.
+1. Inspect the current service, reverse proxy, DNS/TLS and available disk. Record the running revision and the rollback commands before making changes. Use `origin/codex/matildasdag-organizer` as the app candidate and this branch for the rehearsal tools. When updating an existing rehearsal instance, retain its data directory and sample photos.
 2. Start a dedicated candidate with a fresh writable `PHOTOWALL_DATA_DIR` and a loopback listener on an unused port. Use the pinned [container](../Dockerfile) or a dedicated Python 3.12 virtualenv with the [same pinned dependencies](../deploy/requirements-container.txt). Start with **one sync worker**, `PHOTO_SCAN_TTL=0` and a Gunicorn timeout of 180 seconds for the ZIP test. The generic systemd example uses multiple workers. For this event, one worker keeps the filesystem index and scan state in a single process.
-3. Set `ALLOW_UPLOAD=1`, `PHOTOWALL_LANGUAGE=sv` and `PHOTOWALL_EVENT_BRAND=matildasdag`. Guests can switch to English and their browser remembers the choice. Use distinct `VIEW_PIN`, `UPLOAD_PIN`, `ADMIN_PIN` and a randomly generated `SECRET_KEY`. Keep them in the host's secret or environment file. Have the organizer agree on the guest access and export deadlines before setting `EVENT_EXPIRES_AT`. A viewer cutoff also closes ZIP access.
+3. Set `ALLOW_UPLOAD=1`, `PHOTOWALL_LANGUAGE=sv` and `PHOTOWALL_EVENT_BRAND=matildasdag`. Set `PHOTOWALL_SECURE_COOKIES=1` for the HTTPS instance. Guests can switch to English and their browser remembers the choice. Use distinct `VIEW_PIN`, `UPLOAD_PIN`, `ADMIN_PIN` and an independent random `SECRET_KEY`. Keep them in the host's secret or environment file. Have the organizer agree on the guest access and export deadlines before setting `EVENT_EXPIRES_AT`. The cutoff also closes ZIP access.
 4. Route a disposable HTTPS hostname to the candidate, preserving the guest's upload PIN header. Send photo, wall, slideshow, list and ZIP requests through Flask and bypass any shared cache for protected content. If the proxy has a body cap, allow the inclusive 10,551,296-byte multipart limit. Allow at least 180 seconds for upstream response headers during the ZIP test. Check `/readyz` on the private listener before routing traffic.
 
 ## Rehearse before Thursday evening, 3 December
 
-Use synthetic images and an empty candidate gallery. Start with 4 upload clients, then use a new empty data directory for the 70-client pass. Load `PW_ALPHA_VIEW_PIN` and `PW_ALPHA_UPLOAD_PIN` from the staging secret source.
+Use synthetic images and an empty candidate gallery. Start with 4 upload clients, then use a new empty data directory for the 70-client pass. Load `PW_ALPHA_VIEW_PIN`, `PW_ALPHA_UPLOAD_PIN` and `PW_ALPHA_ADMIN_PIN` from the staging secret source.
 
 ```bash
 .venv/bin/python deploy/staging_compare.py --event-url "$PW_REHEARSAL_URL" \
@@ -27,7 +27,7 @@ Record upload/list p95, any 4xx or 5xx responses, displayed-photo delay, ZIP fir
 
 On the projector, try `/slideshow` for a full-frame carousel and `/wall?display=1` for a live grid of the latest 12 uploads. Enter full screen on each and check the photos and controls at the venue's viewing distance.
 
-Verify that the guest and projector pages show **Matildas dag**. The guest landing page shows the party date and links to Matilda Holmbom’s LiU profile and dissertation beneath the upload area.
+Verify that the guest and projector pages use the plain **Matildas Dag** heading.
 
 Follow the shared links from upload to the wall, slideshow and projector grid. Check that the current view is marked on each page and that the links return after leaving full screen.
 
@@ -37,9 +37,9 @@ Try the sun/moon button next to the language switch. Guest pages start in warm l
 
 Select several synthetic files from a phone's photo library. Check that the form reports each upload and applies the optional shared caption. Include one invalid file and verify that the other files still appear on the wall. The per-photo size and format limits apply to each upload.
 
-Open `/admin` on the organizer's device and enter the viewer PIN to see the moderation gallery. Enter the separate admin PIN, choose **Remove photo** (**Ta bort foto**) on a synthetic image, and check both cancel and confirm. Confirm that a removed image disappears from the wall, slideshow and projector grid on their next normal polls, returns 404 at its direct URL, and stays out of a new ZIP.
+Open `/admin` in a fresh browser and sign in with the separate admin PIN. The gallery and **Download ZIP** should work after that one sign-in. Choose **Remove photo** (**Ta bort foto**) on a synthetic image and check both cancel and confirm. The removed image should disappear from the wall, slideshow and projector grid on their next polls, return 404 at its direct URL, and stay out of a new ZIP. After **Sign out**, request the ZIP again and check for 403.
 
-With a synthetic photo, verify private media in a fresh browser session, including direct URLs, and confirm no shared cache hit. Exercise a service restart and confirm that acknowledged photos are still present. Verify the download on the route the organizer will use. The standalone viewer PIN also grants ZIP access. A quota-size ZIP occupies the sync worker during generation, so plan the large export for after guest traffic.
+With a synthetic photo, verify private media in a fresh browser session and confirm that protected responses bypass shared caches. From a separate guest session, check that the viewer PIN allows browsing and the direct ZIP URL returns 403. Exercise a service restart and confirm that acknowledged photos are still present. A quota-size ZIP occupies the sync worker during generation, so plan the large export for after guest traffic.
 
 ### Local baseline on 27 November
 
@@ -56,4 +56,4 @@ On the same day, the separate 25-client quota rehearsal verified 2 GiB of origin
 
 ## Prompt for Codex CLI on the host
 
-> Fetch `origin/codex/matildasdag-navigation` and `origin/codex/beta-rehearsal`. Read `docs/matildasdag-beta.md` on the rehearsal branch. Update the existing disposable beta instance to the candidate branch, preserving its data and sample photos. Set `PHOTOWALL_LANGUAGE=sv` and `PHOTOWALL_EVENT_BRAND=matildasdag`. Verify the event name and links on a phone, and follow the shared view navigation into and out of projector full screen. Test a multi-photo selection from a phone and a confirmed removal of a synthetic photo from `/admin` using the separate admin PIN. Recheck the slideshow and both UI toggles. Continue any outstanding host rehearsal checks and report the deployed revision, results, and rollback. Ask before changing the live matildasdag.se route.
+> Fetch `origin/codex/matildasdag-organizer` and `origin/codex/beta-rehearsal`. Read `docs/matildasdag-beta.md` on the rehearsal branch. Update the existing disposable HTTPS beta instance, preserving its data and sample photos. Set `PHOTOWALL_LANGUAGE=sv`, `PHOTOWALL_EVENT_BRAND=matildasdag` and `PHOTOWALL_SECURE_COOKIES=1`. Verify the plain event name and test organizer viewing, removal of a synthetic photo, ZIP export and sign-out after a single admin PIN prompt. Confirm that the guest viewer PIN cannot download the ZIP. Continue any outstanding host rehearsal checks and report the deployed revision, results and rollback. Ask before changing the live matildasdag.se route.

@@ -26,7 +26,7 @@ Load credentials through the configured tools and secret store. Record identifie
 
 Use two freshly allocated events per run. Measure ten create-to-ready cycles per layout and retain the raw samples. Under the same client network and proxy rules, run the 250-photo baseline and the 2 GiB fixture once per layout on clean galleries. Record actual wall and slideshow polling and the time until an acknowledged photo appears in a browser. The harness simulates list polls, checks cross-event isolation, and validates every image in each ZIP.
 
-For each layout, set the two HTTPS origins as `PW_ALPHA_URL` and `PW_BETA_URL`. Load `PW_ALPHA_VIEW_PIN`, `PW_ALPHA_UPLOAD_PIN`, `PW_ALPHA_ADMIN_PIN` and the corresponding `PW_BETA_*` variables from the staging secret store. Use a local temporary directory with space for a ZIP over 2 GiB.
+For each layout, set the two HTTPS origins as `PW_ALPHA_URL` and `PW_BETA_URL`. Load `PW_ALPHA_VIEW_PIN`, `PW_ALPHA_UPLOAD_PIN`, `PW_ALPHA_ADMIN_PIN` and the corresponding `PW_BETA_*` variables from the staging secret store. The harness verifies guest ZIP denial and exports with the admin PIN. Use a local temporary directory with space for a ZIP over 2 GiB.
 
 ```bash
 .venv/bin/python deploy/staging_compare.py \
