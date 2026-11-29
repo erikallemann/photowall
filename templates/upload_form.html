@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="{{ ui_lang }}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{{ t('Upload Photos') }}{% if event_brand %} · {{ event_brand.name }}{% endif %}</title>
+<title>{{ t('Upload Photos') }}{% if event_name %} · {{ event_name }}{% endif %}</title>
 <script src="{{ url_for('static', filename='theme.js') }}"></script>
 <link rel="stylesheet" href="{{ url_for('static', filename='guest.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='upload_form.css') }}"></head>
@@ -9,7 +9,6 @@
   <header class="guest-bar guest-header">
     {% include 'guest_header.html' %}
   </header>
-  {% include 'event_occasion.html' %}
   <h1>{{ t('Add photos') }}</h1>
   <form id="uploadForm">
     <label>{{ t('Photos') }}
@@ -26,8 +25,6 @@
     <div id="status" role="status"></div>
     <ul id="uploadIssues" hidden></ul>
   </form>
-  <a class="archive muted" href="/download">{{ t('Download ZIP') }}</a>
-  {% include 'event_links.html' %}
 </main>
 {% include 'ui_scripts.html' %}
 <script src="{{ url_for('static', filename='upload_form.js') }}"></script>

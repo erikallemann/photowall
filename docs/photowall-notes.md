@@ -54,10 +54,10 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
 
 ### Routes (HTTP)
 
-* `GET /` — Upload page (currently shows **uploads disabled** notice with links to Wall, Slideshow, ZIP).
+* `GET /` — Upload page or an uploads-disabled notice with links to the guest views.
 * `GET /wall` — Photo wall, two layouts, sorting controls, lightbox viewer with swipe/keys.
 * `GET /slideshow` — Fullscreen slideshow, keyboard shortcuts, periodic list refresh.
-* `GET /admin` — Admin grid with delete buttons. PIN required via header when deleting.
+* `GET /admin` — Organizer sign-in or the authenticated moderation grid. Submit the admin PIN with `POST /admin`.
 * `GET /list` — JSON listing of images: `[{name,url,ts,tk,cap}]`.
 
   * Query: `limit` (default 200, capped), `sort=upload|taken`, `order=asc|desc` (default desc), optional `before` ms.
@@ -70,7 +70,7 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
   * Invalid images return `400` and exceeded limits return `413`. Validated originals are published atomically in `uploads/` and return `201 OK`. The app removes staging files when a request fails.
 * `POST /delete` — Delete one file. Header `X-Admin-Pin: <pin>` must match `ADMIN_PIN`. Returns `204` on success.
 * `POST /rescan` — Re-parse EXIF for all images. Header `X-Admin-Pin` required.
-* `GET /download` — Creates a ZIP of uploaded images plus a self-contained `index.html` gallery and streams it (temp file cleaned up after send). Extract the ZIP and open `index.html` locally for thumbnails, filename captions, keyboard navigation, slideshow, and full-screen viewing where supported. No network connection or server is needed. Original image bytes and filenames are preserved; no embedded metadata is written. The extracted gallery has no PIN gate. Disabled when browsing an external `PHOTO_ROOT`.
+* `GET /download` — Requires an organizer session or `X-Admin-Pin`. Streams a ZIP of uploaded images with a self-contained `index.html` gallery. Extract the ZIP and open `index.html` locally for thumbnails, filename captions, keyboard navigation, slideshow and full screen where supported. It preserves the original file bytes and names. The extracted gallery has no PIN gate. An external `PHOTO_ROOT` returns 409.
 * `GET /uploads/<filename>` — Serves the photo subject to viewer access. Tiles and slideshow use these same URLs. PIN-protected responses use `private, no-store`.
 
 ### Sorting Logic
@@ -93,8 +93,8 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
 
 ### Admin UI
 
-* `GET /admin` grid view of images sorted newest-first; each tile has an **×** to delete.
-* Stores Admin PIN in `localStorage` for convenience. Sends it as `X-Admin-Pin` when deleting.
+* Sign in at `/admin` with the separate admin PIN. The session grants photo viewing, removal and ZIP export for up to 12 hours. Select **Sign out** to end it.
+* The grid shows newest photos first. **Remove photo** confirms before deleting. Browser writes require the organizer session and a CSRF token, and scripts can still authenticate with `X-Admin-Pin`.
 
 ### Security Controls
 
@@ -108,15 +108,16 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
 ## 5) Environment Variables
 
 * `UPLOAD_PIN` — required header `X-Upload-Pin` on `/upload` (only if uploads are enabled).
-* `ADMIN_PIN` — required header `X-Admin-Pin` on `/delete` and `/rescan`.
+* `ADMIN_PIN` — organizer sign-in PIN, also accepted as `X-Admin-Pin` on `/delete`, `/rescan`, and `/download`.
 * `ALLOW_UPLOAD` — set to `1/true` to enable uploads; otherwise `/upload` returns 403.
 * `PHOTO_ROOT` — optional folder to browse instead of `uploads/` (supports absolute paths like `/mnt/...`). Defaults to recursive scanning and read-only when set.
 * `PHOTO_RECURSIVE` — set to `1/true` to scan `PHOTO_ROOT` recursively (default: `1` when `PHOTO_ROOT` is set).
 * `PHOTO_READONLY` — set to `0/false` to allow mutations when browsing `uploads/` (default: read-only when `PHOTO_ROOT` points elsewhere).
 * `PHOTO_SKIP_HIDDEN` — set to `0/false` to include dotfiles/dotfolders (default: `1`).
-* `VIEW_PIN` — gates viewer pages, photo lists, direct images and ZIP export. Enter the PIN once per browser session or pass the `X-View-Pin` header for programmatic requests.
+* `VIEW_PIN` — gates guest viewer pages, photo lists and direct images. Enter the PIN once per browser session or pass the `X-View-Pin` header for programmatic viewing.
 * `EVENT_EXPIRES_AT` — optional viewer cutoff for a PIN-protected event. Set an ISO 8601 date/time with an explicit timezone, such as `2026-12-01T20:00:00Z`. Startup requires a valid date, a `VIEW_PIN`, and a `SECRET_KEY` distinct from the PINs.
-* `SECRET_KEY` — optional Flask secret for sessions; if unset, falls back to `ADMIN_PIN`/`UPLOAD_PIN`/random.
+* `SECRET_KEY` — set an independent random signing secret shared across workers. A single-process preview can use the generated process-local key.
+* `PHOTOWALL_SECURE_COOKIES` — set to `1` when serving the app over HTTPS.
 * `PORT` — optional, defaults to 8081.
 
 > In systemd, these are typically placed in `~/.config/systemd/user/photowall.env` and referenced by the unit via `EnvironmentFile=`.
@@ -176,7 +177,7 @@ The example overrides the upstream `X-Upload-Pin` header for standalone deployme
 - Route originals, wall tiles, slideshow images and ZIPs through Flask. Keep photo directories out of public file-server roots. Bypass caching for protected event hosts at the CDN and any other proxy, including URLs with query strings. Disable any image transformation or direct storage route that would serve copies outside the app's access checks. [Cloudflare cache rules](https://developers.cloudflare.com/cache/how-to/cache-rules/settings/)
 - When converting a previously public instance, use a fresh event hostname for protected content, remove access through the old public hostname and purge its cached URLs, including query variants. Edge purge affects CDN copies. Previously downloaded files, browser copies and screenshots may still exist on viewers' devices. [Cloudflare cache invalidation](https://developers.cloudflare.com/cache/guides/invalidate-cache/)
 - After `EVENT_EXPIRES_AT`, new viewer requests receive HTTP 410 even with a valid PIN or session. An open wall or slideshow shows the expiry message on its next successful poll. The cutoff controls viewer access. Storage cleanup and any previously started downloads need to be managed separately.
-- Verify the production hostname with a synthetic photo before an event. Load the wall, slideshow and ZIP with a valid PIN, then request the same URLs in a fresh session. Check for HTTP 403 and `private, no-store` on protected media denials. Check that neither response is a CDN cache hit. Set a short deadline and repeat with both sessions after it passes. Expect HTTP 410 and no image or ZIP bytes. Also check that no direct origin or static-file URL returns the photo.
+- Verify the production hostname with a synthetic photo before an event. Load the wall and slideshow as a viewer, and download the ZIP as an organizer. Request the ZIP as a viewer and request direct media in a fresh session. Check for HTTP 403 and `private, no-store` on the denials. Verify that protected responses bypass the CDN cache. After a short rehearsal deadline, both media and ZIP should return HTTP 410. Check that the direct origin and static-file URLs also respect the access rules.
 
 Reload:
 
@@ -214,7 +215,7 @@ sudo systemctl reload caddy
   ```bash
   curl -i -X POST -H 'X-Admin-Pin: moderate-me' https://example.com/rescan
   ```
-* **ZIP download**: visit `https://example.com/download`.
+* For ZIP export, sign in at `https://example.com/admin` and select **Download ZIP**.
 
 ---
 
@@ -265,7 +266,7 @@ curl -I http://127.0.0.1:8081/
 curl -I https://example.com/
 curl -I https://example.com/wall
 curl -I https://example.com/slideshow
-# ZIP
+# Guest ZIP request should return 403.
 curl -I https://example.com/download
 ```
 

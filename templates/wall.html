@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="{{ ui_lang }}"{% if projector %} data-default-theme="dark"{% endif %}><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{ t('Photo Wall') }}{% if event_brand %} · {{ event_brand.name }}{% endif %}</title>
+<title>{{ t('Photo Wall') }}{% if event_name %} · {{ event_name }}{% endif %}</title>
 <script src="{{ url_for('static', filename='theme.js') }}"></script>
 <link rel="stylesheet" href="{{ url_for('static', filename='guest.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='wall.css') }}">
@@ -15,8 +15,7 @@
   {% endif %}
   <div class="wall-heading{% if projector %} guest-bar{% endif %}">
     <div>
-      {% if projector %}{% include 'event_occasion.html' %}{% endif %}
-      <h1>{{ event_brand.name if projector and event_brand else t('Photo wall') }}</h1>
+      <h1>{{ event_name if projector and event_name else t('Photo wall') }}</h1>
       <p id="status" role="status">{{ t('Loading photos…') }}</p>
     </div>
     {% if projector %}
@@ -58,7 +57,6 @@
         <div class="wall-actions">
           <button id="refresh" type="button">{{ t('Refresh') }}</button>
           <button id="toggle" type="button" aria-pressed="true">{{ t('Auto-refresh') }}</button>
-          {% if show_download %}<a class="button" href="/download">{{ t('Download ZIP') }}</a>{% endif %}
         </div>
       </div>
     </details>

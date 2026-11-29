@@ -12,7 +12,6 @@ header {
 h1 { margin: 0; font-size: 18px; }
 main { padding: 16px; }
 .admin-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-#pin { width: min(100%, 14rem); }
 #status, #actionStatus { margin: 0 0 12px; }
 #actionStatus:empty { display: none; }
 .grid { column-width: 220px; column-gap: var(--gap); }

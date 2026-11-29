@@ -261,11 +261,12 @@ def run_workload(endpoints, count, quota=False):
                 expect(403, endpoint.request("GET", path, role="View", credential=wrong_pins["View"]))
                 expect(404, endpoint.request("GET", path, role="View"))
                 expect(404, delete(endpoint, theirs["name"]))
-                expect(403, endpoint.request("GET", "/download", role="View", credential=wrong_pins["View"]))
+                expect(403, endpoint.request("GET", "/download", role="View"))
+                expect(403, endpoint.request("GET", "/download", role="Admin", credential=wrong_pins["Admin"]))
                 image, _ = expect(200, endpoint.request("GET", mine["url"], role="View"))
                 assert image == photos[event][0]
                 with tempfile.TemporaryFile() as archive:
-                    _, seconds = expect(200, endpoint.request("GET", "/download", role="View", output=archive))
+                    _, seconds = expect(200, endpoint.request("GET", "/download", role="Admin", output=archive))
                     zips[event] = {"seconds": round(seconds, 3), "bytes": archive.tell()}
                     with ZipFile(archive) as zipped:
                         assert set(zipped.namelist()) == {"index.html", *(item["name"] for item in lists[event])}
@@ -381,7 +382,7 @@ def compare(image, count, cycles, shared, quota):
                         docker("exec", gateway, "caddy", "reload", "--config", "/stage/Caddyfile",
                                "--adapter", "caddyfile")
                         for method, path, role in (
-                            ("GET", "/list", "View"), ("GET", "/download", "View"),
+                            ("GET", "/list", "View"), ("GET", "/download", "Admin"),
                             ("POST", "/upload", "Upload"), ("POST", "/delete", "Admin"),
                         ):
                             expect(410, alpha.request(method, path, role=role))
