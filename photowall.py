@@ -219,7 +219,10 @@ def _validate_upload_image(path: Path, expected_format: str) -> None:
         try:
             gif_frames = _gif_frame_count(source) if expected_format == "GIF" else None
             with Image.open(source, formats=[expected_format]) as image:
-                if image.format != expected_format:
+                # Pillow identifies JPEGs with an MP Index as MPO. A phone
+                # photo can contain a smaller auxiliary image in that index.
+                jpeg_with_auxiliary = expected_format == "JPEG" and image.format == "MPO"
+                if image.format != expected_format and not jpeg_with_auxiliary:
                     raise BadRequest("Image format does not match its filename")
                 frames = gif_frames if gif_frames is not None else getattr(image, "n_frames", 1)
                 pixels = image.width * image.height
@@ -227,7 +230,7 @@ def _validate_upload_image(path: Path, expected_format: str) -> None:
                     raise RequestEntityTooLarge("Image frame exceeds the pixel limit")
                 if frames > MAX_FRAMES:
                     raise RequestEntityTooLarge("Image exceeds the frame limit")
-                if frames * pixels > MAX_TOTAL_PIXELS:
+                if not jpeg_with_auxiliary and frames * pixels > MAX_TOTAL_PIXELS:
                     raise RequestEntityTooLarge("Image exceeds the total pixel limit")
                 image.verify()
                 if expected_format == "PNG":
@@ -236,8 +239,16 @@ def _validate_upload_image(path: Path, expected_format: str) -> None:
 
             # verify() checks container integrity. Reopen to decode each frame.
             with Image.open(source, formats=[expected_format]) as image:
+                total_pixels = 0
                 for frame in range(frames):
                     image.seek(frame)
+                    if jpeg_with_auxiliary:
+                        frame_pixels = image.width * image.height
+                        if frame_pixels > MAX_FRAME_PIXELS:
+                            raise RequestEntityTooLarge("Image frame exceeds the pixel limit")
+                        total_pixels += frame_pixels
+                        if total_pixels > MAX_TOTAL_PIXELS:
+                            raise RequestEntityTooLarge("Image exceeds the total pixel limit")
                     image.load()
         except Image.DecompressionBombError as exc:
             raise RequestEntityTooLarge("Image frame exceeds the pixel limit") from exc

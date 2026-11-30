@@ -663,6 +663,40 @@ def test_upload_accepts_supported_formats(upload_client, image_format, ext):
     assert upload_client.get(f"/uploads/{saved.name}").data == photo
 
 
+def _jpeg_with_auxiliary_bytes(primary_size, auxiliary_size):
+    output = io.BytesIO()
+    primary = Image.new("RGB", primary_size, "#405c54")
+    auxiliary = Image.new("L", auxiliary_size, 145)
+    primary.save(output, format="MPO", save_all=True, append_images=[auxiliary])
+    return output.getvalue()
+
+
+def test_upload_accepts_12_megapixel_jpeg_with_auxiliary_image(upload_client, monkeypatch):
+    photo = _jpeg_with_auxiliary_bytes((4032, 3024), (1008, 756))
+    # Charge each embedded image its own area instead of using the primary size twice.
+    monkeypatch.setattr(photowall, "MAX_TOTAL_PIXELS", 13_000_000)
+    response = _upload_photo(upload_client, photo, "phone.jpeg", content_type="image/jpeg")
+    assert response.status_code == 201
+    saved, = photowall.UPLOAD_DIR.iterdir()
+    assert saved.suffix == ".jpeg"
+    assert upload_client.get(f"/uploads/{saved.name}").data == photo
+
+
+@pytest.mark.parametrize(("frame_limit", "total_limit"), [(15, 100), (16, 19)])
+def test_upload_checks_auxiliary_jpeg_pixel_budgets(upload_client, monkeypatch, frame_limit, total_limit):
+    monkeypatch.setattr(photowall, "MAX_FRAME_PIXELS", frame_limit)
+    monkeypatch.setattr(photowall, "MAX_TOTAL_PIXELS", total_limit)
+    photo = _jpeg_with_auxiliary_bytes((2, 2), (4, 4))
+    assert _upload_photo(upload_client, photo, "phone.jpeg").status_code == 413
+    _assert_no_upload(upload_client)
+
+
+def test_upload_rejects_damaged_auxiliary_jpeg(upload_client):
+    photo = _jpeg_with_auxiliary_bytes((4, 4), (2, 2))[:-10]
+    assert _upload_photo(upload_client, photo, "phone.jpeg").status_code == 400
+    _assert_no_upload(upload_client)
+
+
 def _png_with_size(size):
     png = _image_bytes("PNG")
     # Add a private ancillary chunk with a valid CRC before IEND.

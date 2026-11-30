@@ -84,6 +84,10 @@ form.addEventListener('submit', async event => {
   setUploading(true);
   try {
     for (const [index, file] of files.entries()) {
+      if (file.name.toLowerCase().endsWith('.dng')) {
+        showIssue(text('Export this RAW/DNG photo as JPEG before uploading.'), file);
+        continue;
+      }
       setStatus(total === 1 ? text('Uploading...')
         : text('Uploading {current} of {total}…', { current: index + 1, total }));
       const status = await uploadPhoto(file, caption, headers);

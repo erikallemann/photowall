@@ -94,3 +94,12 @@ test('rejected and unconfirmed photos are identified while the batch continues',
   assert.match(form.issues()[0], /oversize.jpg.*limit/);
   assert.match(form.issues()[1], /interrupted.jpg.*Check the photo wall/);
 });
+
+test('a RAW selection receives JPEG export guidance without blocking the rest of the batch', async () => {
+  const form = uploadForm([201]);
+  form.select('IMG_0706.DNG', 'IMG_0708.jpeg');
+  await form.send('');
+  assert.deepEqual(form.requests.flatMap(request => request.photos), ['IMG_0708.jpeg']);
+  assert.equal(form.status(), 'Uploaded 1 of 2 photos.');
+  assert.match(form.issues()[0], /IMG_0706.DNG.*Export this RAW\/DNG photo as JPEG/);
+});
