@@ -37,7 +37,7 @@ Try the sun/moon button next to the language switch. Guest pages start in warm l
 
 Select several synthetic files from a phone's photo library. Check that the form reports each upload and applies the optional shared caption. Include one invalid file and verify that the other files still appear on the wall. The per-photo size and format limits apply to each upload.
 
-On the iPhone used for the beta, retry the original `IMG_0708.jpeg` and check that it appears on the wall. Select `IMG_0706.dng` and check for the Swedish message asking for a JPEG export, then try the exported `.jpeg`. If the original JPEG still fails, record the HTTP status and the upload response's `error` value. Omit PINs and cookies from the report.
+On the iPhone used for the beta, retry the original `IMG_0708.jpeg` and check that it appears on the wall. Select `IMG_0706.dng` and check for the Swedish message asking for a JPEG export, then try the exported `.jpeg`. If the original JPEG still fails, record the HTTP status and the error text in the `/upload` response body. Omit PINs and cookies from the report.
 
 Open `/admin` in a fresh browser and sign in with the separate admin PIN. The gallery and **Download ZIP** should work after that one sign-in. Choose **Remove photo** (**Ta bort foto**) on a synthetic image and check both cancel and confirm. The removed image should disappear from the wall, slideshow and projector grid on their next polls, return 404 at its direct URL, and stay out of a new ZIP. After **Sign out**, request the ZIP again and check for 403.
 
