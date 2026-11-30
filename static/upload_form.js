@@ -1,6 +1,7 @@
 const form = document.getElementById('uploadForm');
 const fileInput = document.getElementById('file');
 const captionInput = document.getElementById('caption');
+const pinField = document.getElementById('uploadPinField');
 const pinInput = document.getElementById('pin');
 const submit = document.getElementById('uploadSubmit');
 const statusEl = document.getElementById('status');
@@ -12,6 +13,7 @@ const maxBytes = Number(fileInput.dataset.maxBytes);
 
 let uploading = false;
 let pendingFiles = [];
+let uploadCsrf = form.dataset.uploadCsrf;
 
 function setStatus(message, kind = '') {
   statusEl.textContent = message;
@@ -60,8 +62,7 @@ async function uploadPhoto(file, caption, headers) {
   data.append('file', file);
   if (caption) data.append('caption', caption);
   try {
-    const response = await fetch('/upload', { method: 'POST', body: data, headers });
-    return response.status;
+    return await fetch('/upload', { method: 'POST', body: data, headers });
   } catch {
     return null;
   }
@@ -102,7 +103,6 @@ form.addEventListener('submit', async event => {
 
   const caption = captionInput.value.trim();
   const pin = pinInput.value.trim();
-  const headers = pin ? { 'X-Upload-Pin': pin } : {};
   const total = files.length;
   let uploaded = 0;
   pendingFiles = [];
@@ -112,11 +112,27 @@ form.addEventListener('submit', async event => {
     for (const [index, file] of files.entries()) {
       setStatus(total === 1 ? text('Uploading...')
         : text('Uploading {current} of {total}…', { current: index + 1, total }));
-      const status = await uploadPhoto(file, caption, headers);
+      const headers = {};
+      if (uploadCsrf) headers['X-Upload-CSRF-Token'] = uploadCsrf;
+      else if (pin) headers['X-Upload-Pin'] = pin;
+      const response = await uploadPhoto(file, caption, headers);
+      const status = response?.status ?? null;
       if (status === 201) {
         uploaded++;
+        const token = response.headers.get('X-Upload-CSRF-Token');
+        if (token) {
+          uploadCsrf = token;
+          pinInput.value = '';
+          pinField.hidden = true;
+        }
       } else if (status === 403) {
-        showIssue(issues, text('Incorrect PIN or uploads disabled.'));
+        if (uploadCsrf) {
+          uploadCsrf = '';
+          pinField.hidden = false;
+          showIssue(issues, text('Enter the upload PIN again to continue.'));
+        } else {
+          showIssue(issues, text('Incorrect PIN or uploads disabled.'));
+        }
         pendingFiles.push(...files.slice(index));
         break;
       } else {

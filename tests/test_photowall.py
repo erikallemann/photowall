@@ -430,7 +430,7 @@ def test_upload_enabled_home_page_links_upload_form_css(client, monkeypatch):
 
     assert response.status_code == 200
     html = response.get_data(as_text=True)
-    assert '<form id="uploadForm">' in html
+    assert '<form id="uploadForm"' in html
     assert 'accept="image/jpeg,image/png,image/gif,image/webp,.jpg,.jpeg,.png,.gif,.webp"' in html
     assert f'data-max-bytes="{photowall.MAX_BYTES}"' in html
     assert 'href="/static/upload_form.css"' in html
@@ -646,6 +646,50 @@ def test_upload_pin_is_required_only_when_configured(upload_client, monkeypatch)
     assert _upload_photo(upload_client, photo, headers={"X-Upload-Pin": "wrong"}).status_code == 403
     _assert_no_upload(upload_client)
     assert _upload_photo(upload_client, photo, headers={"X-Upload-Pin": "uploader"}).status_code == 201
+
+
+def test_upload_pin_unlocks_browser_session_with_csrf_protection(upload_client, monkeypatch):
+    monkeypatch.setattr(photowall, "UPLOAD_PIN", "uploader")
+    photo = _small_jpeg_bytes()
+
+    page = upload_client.get("/").get_data(as_text=True)
+    assert '<div id="uploadPinField">' in page
+    assert 'data-upload-csrf=""' in page
+
+    first = _upload_photo(upload_client, photo, headers={"X-Upload-Pin": "uploader"})
+    assert first.status_code == 201
+    assert first.get_data(as_text=True) == "OK"
+    assert first.headers["Cache-Control"] == "no-store"
+    token = first.headers["X-Upload-CSRF-Token"]
+    with upload_client.session_transaction() as session:
+        assert session["upload_csrf"] == token
+        assert "uploader" not in session.values()
+
+    page = upload_client.get("/")
+    assert page.headers["Cache-Control"] == "private, no-store"
+    assert "Cookie" in page.vary
+    assert f'data-upload-csrf="{token}"' in page.get_data(as_text=True)
+    assert '<div id="uploadPinField" hidden>' in page.get_data(as_text=True)
+
+    headers = {"X-Upload-CSRF-Token": token}
+    assert _upload_photo(upload_client, photo).status_code == 403
+    assert _upload_photo(upload_client, photo, headers={"X-Upload-CSRF-Token": "wrong"}).status_code == 403
+    fresh_browser = photowall.app.test_client()
+    assert _upload_photo(fresh_browser, photo, headers=headers).status_code == 403
+    assert _upload_photo(upload_client, photo, headers=headers).status_code == 201
+    assert len(list(photowall.UPLOAD_DIR.iterdir())) == 2
+
+
+def test_rotating_upload_pin_revokes_existing_upload_session(upload_client, monkeypatch):
+    monkeypatch.setattr(photowall, "UPLOAD_PIN", "uploader")
+    photo = _small_jpeg_bytes()
+    first = _upload_photo(upload_client, photo, headers={"X-Upload-Pin": "uploader"})
+    token = first.headers["X-Upload-CSRF-Token"]
+
+    monkeypatch.setattr(photowall, "UPLOAD_PIN", "new-pin")
+    assert '<div id="uploadPinField">' in upload_client.get("/").get_data(as_text=True)
+    assert _upload_photo(upload_client, photo, headers={"X-Upload-CSRF-Token": token}).status_code == 403
+    assert _upload_photo(upload_client, photo, headers={"X-Upload-Pin": "new-pin"}).status_code == 201
 
 
 @pytest.mark.parametrize(

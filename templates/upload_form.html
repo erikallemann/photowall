@@ -10,7 +10,7 @@
     {% include 'guest_header.html' %}
   </header>
   <h1>{{ t('Add photos') }}</h1>
-  <form id="uploadForm">
+  <form id="uploadForm" data-upload-csrf="{{ upload_csrf }}">
     <div>
       <label>{{ t('Photos') }}
         <input id="file" name="file" type="file" accept="{{ upload_accept }}"
@@ -23,9 +23,11 @@
     <label>{{ t('Caption for all photos (optional, 40 characters)') }}
       <input id="caption" name="caption" maxlength="40" placeholder="{{ t('e.g. Couple on stage') }}">
     </label>
-    <label>{{ t('PIN (if required)') }}
-      <input id="pin" type="password" maxlength="64" autocomplete="off" placeholder="{{ t('Enter upload PIN') }}">
-    </label>
+    <div id="uploadPinField"{% if not upload_pin_required or upload_csrf %} hidden{% endif %}>
+      <label>{{ t('Upload PIN') }}
+        <input id="pin" type="password" maxlength="64" autocomplete="off" placeholder="{{ t('Enter upload PIN') }}">
+      </label>
+    </div>
     <button id="uploadSubmit" class="primary" type="submit" disabled>{{ t('Upload photos') }}</button>
     <div id="status" role="status"></div>
     <ul id="uploadIssues" class="upload-issues" hidden></ul>

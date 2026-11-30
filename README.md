@@ -46,7 +46,7 @@ PIN to open, so share the ZIP only with its intended recipients.
 Environment variables read at startup:
 
 - `ADMIN_PIN` – signs in to `/admin` for photo viewing, moderation and export. Scripts use `X-Admin-Pin` on `/delete`, `/rescan`, and `/download`.
-- `UPLOAD_PIN` – optional header `X-Upload-Pin` on `/upload`.
+- `UPLOAD_PIN` – optional guest upload gate. The first successful PIN-protected upload unlocks further uploads in that browser session. Scripts can keep sending `X-Upload-Pin` on `/upload`.
 - `VIEW_PIN` – gates guest viewing, photo lists and direct image URLs. Enter the PIN once per browser session or use `X-View-Pin` for programmatic viewing.
 - `SECRET_KEY` – use an independent random signing secret shared by all workers. A single-process preview can use the generated process-local key.
 - `PHOTOWALL_SECURE_COOKIES` – set to `1` for an HTTPS deployment to send the session cookie with the `Secure` flag.

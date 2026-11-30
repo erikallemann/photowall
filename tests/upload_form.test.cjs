@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const script = readFileSync(join(__dirname, '../static/upload_form.js'), 'utf8');
 const maxBytes = 10 * 1024 * 1024;
 
-function uploadForm(responses) {
+function uploadForm(responses, uploadCsrf = '') {
   const elements = new Map();
   const requests = [];
   let active = 0;
@@ -17,9 +17,13 @@ function uploadForm(responses) {
       addEventListener(event, callback) { this[event] = callback; },
       replaceChildren() { this.children = []; },
       append(child) { this.children.push(child); },
-      reset() { elements.get('file').value = ''; },
+      reset() {
+        for (const id of ['file', 'caption', 'pin']) elements.get(id).value = '';
+      },
     };
   }
+  getElementById('uploadForm').dataset = { uploadCsrf };
+  getElementById('uploadPinField').hidden = Boolean(uploadCsrf);
   function getElementById(id) {
     if (!elements.has(id)) elements.set(id, element());
     return elements.get(id);
@@ -41,15 +45,15 @@ function uploadForm(responses) {
     async fetch(url, { body, headers }) {
       assert.equal(++active, 1, 'uploads must be sequential');
       requests.push({
-        url, pin: headers['X-Upload-Pin'], caption: body.get('caption'),
+        url, pin: headers['X-Upload-Pin'], csrf: headers['X-Upload-CSRF-Token'], caption: body.get('caption'),
         photos: body.getAll('file').map(file => file.name),
       });
       await new Promise(resolve => setImmediate(resolve));
       active--;
-      const status = responses.shift();
-      assert.notEqual(status, undefined, 'unexpected request');
-      if (status === null) throw new Error('Connection closed');
-      return { status };
+      const response = responses.shift();
+      assert.notEqual(response, undefined, 'unexpected request');
+      if (response === null) throw new Error('Connection closed');
+      return new Response(null, typeof response === 'number' ? { status: response } : response);
     },
   });
 
@@ -67,20 +71,29 @@ function uploadForm(responses) {
     status: () => getElementById('status').textContent,
     label: () => getElementById('uploadSubmit').textContent,
     disabled: () => getElementById('uploadSubmit').disabled,
+    pinHidden: () => getElementById('uploadPinField').hidden,
     issues: () => getElementById('uploadIssues').children.map(issue => issue.textContent),
     selectionIssues: () => getElementById('selectionIssues').children.map(issue => issue.textContent),
   };
 }
 
-test('selected photos upload one at a time with the same caption and PIN', async () => {
-  const form = uploadForm([201, 201, 201]);
+test('a successful PIN unlocks the rest of the batch and later uploads in the same page', async () => {
+  const token = 'upload-session';
+  const form = uploadForm([{ status: 201, headers: { 'X-Upload-CSRF-Token': token } }, 201, 201, 201]);
   form.select('first.jpg', 'second.png', 'third.webp');
   await form.send('guest');
-  assert.deepEqual(form.requests, ['first.jpg', 'second.png', 'third.webp'].map(name => ({
-    url: '/upload', pin: 'guest', caption: 'Event photo', photos: [name],
+  assert.deepEqual(form.requests, ['first.jpg', 'second.png', 'third.webp'].map((name, index) => ({
+    url: '/upload', pin: index === 0 ? 'guest' : undefined, csrf: index === 0 ? undefined : token,
+    caption: 'Event photo', photos: [name],
   })));
   assert.equal(form.status(), 'Uploaded 3 photos.');
   assert.deepEqual(form.issues(), []);
+  assert.equal(form.pinHidden(), true);
+  form.select('fourth.jpg');
+  await form.send('');
+  assert.equal(form.status(), 'Upload successful!');
+  assert.equal(form.requests.at(-1).csrf, token);
+  assert.equal(form.requests.at(-1).pin, undefined);
 });
 
 test('a PIN failure stops the batch, and retry skips completed photos', async () => {
@@ -95,6 +108,21 @@ test('a PIN failure stops the batch, and retry skips completed photos', async ()
     ['first.jpg', 'second.jpg', 'second.jpg', 'third.jpg']);
   assert.equal(form.requests.at(-1).pin, 'new');
   assert.equal(form.status(), 'Uploaded 2 photos.');
+});
+
+test('a stale session reveals the PIN field and keeps the selected photo for retry', async () => {
+  const newToken = { status: 201, headers: { 'X-Upload-CSRF-Token': 'current-session' } };
+  const form = uploadForm([403, newToken], 'old-session');
+  assert.equal(form.pinHidden(), true);
+  form.select('first.jpg');
+  await form.send('');
+  assert.equal(form.requests[0].csrf, 'old-session');
+  assert.equal(form.pinHidden(), false);
+  assert.match(form.issues()[0], /Enter the upload PIN again/);
+  await form.send('new');
+  assert.deepEqual(form.requests[1].photos, ['first.jpg']);
+  assert.equal(form.requests[1].pin, 'new');
+  assert.equal(form.pinHidden(), true);
 });
 
 test('rejected and unconfirmed photos are identified while the batch continues', async () => {

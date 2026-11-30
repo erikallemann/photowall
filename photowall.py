@@ -503,6 +503,9 @@ def prevent_private_cache(response):
     if request.endpoint in _PRIVATE_ADMIN_ENDPOINTS:
         response.headers["Cache-Control"] = "private, no-store"
         response.vary.update(("Cookie", "X-Admin-Pin"))
+    if UPLOAD_PIN and request.endpoint == "root":
+        response.headers["Cache-Control"] = "private, no-store"
+        response.vary.add("Cookie")
     if request.endpoint in _LOCALIZED_PAGES:
         response.headers["Content-Language"] = _ui_language()
         response.vary.add("Cookie")
@@ -543,6 +546,17 @@ def _can_write_as_admin() -> bool:
     return _admin_pin_matches(request.headers.get("X-Admin-Pin", "")) or (
         _has_admin_session() and _admin_csrf_matches(request.headers.get("X-CSRF-Token", ""))
     )
+
+
+def _upload_proof() -> str:
+    message = b"photowall upload pin\0" + UPLOAD_PIN.encode()
+    return hmac.digest(app.secret_key.encode(), message, "sha256").hex()
+
+
+def _upload_session_token() -> str:
+    if UPLOAD_PIN and hmac.compare_digest(session.get("upload_proof", ""), _upload_proof()):
+        return session.get("upload_csrf", "")
+    return ""
 
 
 def _view_redirect_target(target: str) -> str:
@@ -610,6 +624,8 @@ def root():
             upload_accept=UPLOAD_ACCEPT,
             upload_types={ext: UPLOAD_MIME_TYPES[fmt] for ext, fmt in UPLOAD_FORMATS.items()},
             max_upload_bytes=MAX_BYTES,
+            upload_pin_required=bool(UPLOAD_PIN),
+            upload_csrf=_upload_session_token(),
         )
     else:
         note = f"{_ui_text('Source')}: {PHOTO_DIR}"
@@ -774,8 +790,17 @@ def list_files():
 def upload():
     if not _uploads_enabled():
         return ("Uploads are disabled", 403)
-    if UPLOAD_PIN and request.headers.get("X-Upload-Pin", "") != UPLOAD_PIN:
-        return ("Forbidden", 403)
+    pin_matches = False
+    upload_csrf = ""
+    if UPLOAD_PIN:
+        pin_matches = hmac.compare_digest(request.headers.get("X-Upload-Pin", "").encode(), UPLOAD_PIN.encode())
+        upload_csrf = _upload_session_token()
+        if not pin_matches and (
+            not upload_csrf or not hmac.compare_digest(
+                request.headers.get("X-Upload-CSRF-Token", "").encode(), upload_csrf.encode()
+            )
+        ):
+            return ("Forbidden", 403)
     content_length = request.content_length
     if content_length is not None and content_length > MAX_UPLOAD_REQUEST_BYTES:
         raise RequestEntityTooLarge()
@@ -822,6 +847,12 @@ def upload():
         _save_metadb()
     except Exception:
         pass
+    if pin_matches:
+        if not upload_csrf:
+            upload_csrf = secrets.token_urlsafe(32)
+            session["upload_proof"] = _upload_proof()
+            session["upload_csrf"] = upload_csrf
+        return ("OK", 201, {"X-Upload-CSRF-Token": upload_csrf, "Cache-Control": "no-store"})
     return ("OK", 201)
 
 @app.post("/delete")
