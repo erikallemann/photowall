@@ -62,6 +62,13 @@ MAX_FRAME_PIXELS = 25_000_000
 MAX_FRAMES = 100
 MAX_TOTAL_PIXELS = 60_000_000
 UPLOAD_FORMATS = {".jpg": "JPEG", ".jpeg": "JPEG", ".png": "PNG", ".gif": "GIF", ".webp": "WEBP"}
+UPLOAD_MIME_TYPES = {
+    "JPEG": ("image/jpeg", "image/jpg", "image/pjpeg"),
+    "PNG": ("image/png", "image/x-png"),
+    "GIF": ("image/gif",),
+    "WEBP": ("image/webp",),
+}
+UPLOAD_ACCEPT = ",".join([types[0] for types in UPLOAD_MIME_TYPES.values()] + list(UPLOAD_FORMATS))
 ALLOWED = set(UPLOAD_FORMATS)
 UPLOAD_TEMP_PREFIX = ".photowall-upload-"
 UPLOAD_TEMP_SUFFIX = ".tmp"
@@ -598,7 +605,12 @@ def root():
         html = render_template("locked.html")
         return Response(html, mimetype="text/html")
     if _uploads_enabled():
-        html = render_template("upload_form.html")
+        html = render_template(
+            "upload_form.html",
+            upload_accept=UPLOAD_ACCEPT,
+            upload_types={ext: UPLOAD_MIME_TYPES[fmt] for ext, fmt in UPLOAD_FORMATS.items()},
+            max_upload_bytes=MAX_BYTES,
+        )
     else:
         note = f"{_ui_text('Source')}: {PHOTO_DIR}"
         if PHOTO_RECURSIVE:
@@ -784,12 +796,7 @@ def upload():
     expected_format = UPLOAD_FORMATS.get(ext)
     if expected_format is None:
         return ("Unsupported image extension", 400)
-    allowed_types = {"", "application/octet-stream", f"image/{expected_format.lower()}"}
-    if expected_format == "JPEG":
-        allowed_types.update(("image/jpg", "image/pjpeg"))
-    elif expected_format == "PNG":
-        allowed_types.add("image/x-png")
-    if photo.mimetype not in allowed_types:
+    if photo.mimetype not in ("", "application/octet-stream", *UPLOAD_MIME_TYPES[expected_format]):
         return ("Image content type does not match its filename", 400)
     stem = _slug_re.sub("_", stem)[:60] or "upload"
     caption = (request.form.get("caption") or "").strip()

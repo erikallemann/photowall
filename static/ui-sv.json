@@ -71,6 +71,8 @@
   "Incorrect PIN or uploads disabled.": "Fel PIN-kod eller stängd uppladdning.",
   "Unsupported or damaged photo.": "Fotoformatet stöds inte eller så är filen skadad.",
   "Export this RAW/DNG photo as JPEG before uploading.": "Exportera RAW/DNG-fotot som JPEG innan du laddar upp det.",
+  "Choose a JPG, PNG, GIF or WebP photo.": "Välj ett foto i JPG-, PNG-, GIF- eller WebP-format.",
+  "Choose a smaller copy of this photo (up to {limit} MB).": "Välj en mindre kopia av fotot (högst {limit} MB).",
   "Photo exceeds the upload size, pixel, or frame limit.": "Fotot överskrider gränsen för filstorlek, antal pixlar eller bildrutor.",
   "Too many uploads. Try again shortly.": "För många uppladdningar. Försök igen om en stund.",
   "Upload failed ({status}).": "Uppladdningen misslyckades ({status}).",

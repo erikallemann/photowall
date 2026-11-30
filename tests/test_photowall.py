@@ -431,6 +431,8 @@ def test_upload_enabled_home_page_links_upload_form_css(client, monkeypatch):
     assert response.status_code == 200
     html = response.get_data(as_text=True)
     assert '<form id="uploadForm">' in html
+    assert 'accept="image/jpeg,image/png,image/gif,image/webp,.jpg,.jpeg,.png,.gif,.webp"' in html
+    assert f'data-max-bytes="{photowall.MAX_BYTES}"' in html
     assert 'href="/static/upload_form.css"' in html
     assert 'src="/static/upload_form.js"' in html
 

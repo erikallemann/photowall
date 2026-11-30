@@ -5,6 +5,7 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const script = readFileSync(join(__dirname, '../static/upload_form.js'), 'utf8');
+const maxBytes = 10 * 1024 * 1024;
 
 function uploadForm(responses) {
   const elements = new Map();
@@ -23,6 +24,16 @@ function uploadForm(responses) {
     if (!elements.has(id)) elements.set(id, element());
     return elements.get(id);
   }
+  getElementById('file').dataset = {
+    uploadTypes: JSON.stringify({
+      '.jpg': ['image/jpeg', 'image/jpg', 'image/pjpeg'],
+      '.jpeg': ['image/jpeg', 'image/jpg', 'image/pjpeg'],
+      '.png': ['image/png', 'image/x-png'],
+      '.gif': ['image/gif'],
+      '.webp': ['image/webp'],
+    }),
+    maxBytes: String(maxBytes),
+  };
   vm.runInNewContext(script, {
     document: { getElementById, createElement: element },
     FormData,
@@ -44,8 +55,8 @@ function uploadForm(responses) {
 
   return {
     requests,
-    select(...names) {
-      getElementById('file').files = names.map(name => new File(['photo data'], name));
+    select(...files) {
+      getElementById('file').files = files.map(file => typeof file === 'string' ? new File(['photo data'], file) : file);
       getElementById('file').change();
     },
     async send(pin) {
@@ -55,7 +66,9 @@ function uploadForm(responses) {
     },
     status: () => getElementById('status').textContent,
     label: () => getElementById('uploadSubmit').textContent,
+    disabled: () => getElementById('uploadSubmit').disabled,
     issues: () => getElementById('uploadIssues').children.map(issue => issue.textContent),
+    selectionIssues: () => getElementById('selectionIssues').children.map(issue => issue.textContent),
   };
 }
 
@@ -95,11 +108,37 @@ test('rejected and unconfirmed photos are identified while the batch continues',
   assert.match(form.issues()[1], /interrupted.jpg.*Check the photo wall/);
 });
 
-test('a RAW selection receives JPEG export guidance without blocking the rest of the batch', async () => {
-  const form = uploadForm([201]);
-  form.select('IMG_0706.DNG', 'IMG_0708.jpeg');
+test('unsupported and oversized files are flagged on selection and skipped in a mixed batch', async () => {
+  const form = uploadForm([201, 201]);
+  form.select('IMG_0706.DNG', 'IMG_0707.HEIC',
+    new File(['photo data'], 'wrong-type.jpeg', { type: 'image/heic' }),
+    new File([new Uint8Array(maxBytes + 1)], 'too-large.jpg', { type: 'image/jpeg' }),
+    new File([new Uint8Array(maxBytes)], 'IMG_0708.JPEG', { type: 'image/pjpeg' }),
+    new File(['photo data'], 'other.png', { type: 'application/octet-stream' }));
+  assert.deepEqual(form.requests, []);
+  assert.equal(form.disabled(), false);
+  const skipped = form.selectionIssues();
+  assert.equal(skipped.length, 4);
+  assert.match(skipped[0], /IMG_0706.DNG.*Export this RAW\/DNG photo as JPEG/);
+  assert.match(skipped[1], /IMG_0707.HEIC.*Choose a JPG/);
+  assert.match(skipped[2], /wrong-type.jpeg.*Choose a JPG/);
+  assert.match(skipped[3], /too-large.jpg.*up to 10 MB/);
   await form.send('');
-  assert.deepEqual(form.requests.flatMap(request => request.photos), ['IMG_0708.jpeg']);
-  assert.equal(form.status(), 'Uploaded 1 of 2 photos.');
-  assert.match(form.issues()[0], /IMG_0706.DNG.*Export this RAW\/DNG photo as JPEG/);
+  assert.deepEqual(form.requests.flatMap(request => request.photos), ['IMG_0708.JPEG', 'other.png']);
+  assert.equal(form.status(), 'Uploaded 2 photos.');
+  assert.deepEqual(form.selectionIssues(), skipped);
+});
+
+test('an invalid-only selection keeps upload disabled until a supported photo is selected', async () => {
+  const form = uploadForm([201]);
+  form.select('IMG_0706.dng');
+  assert.equal(form.disabled(), true);
+  await form.send('');
+  assert.deepEqual(form.requests, []);
+  form.select('IMG_0708.jpeg');
+  assert.equal(form.disabled(), false);
+  assert.deepEqual(form.selectionIssues(), []);
+  await form.send('');
+  assert.equal(form.status(), 'Upload successful!');
+  assert.equal(form.disabled(), true);
 });
