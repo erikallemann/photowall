@@ -1,9 +1,12 @@
 const params = new URLSearchParams(location.search);
 const wrap = document.getElementById('wrap');
-const image = document.getElementById('slide');
+let image = document.getElementById('slide');
 const pause = document.getElementById('pause');
 const fullscreen = document.getElementById('fullscreen');
 const empty = document.getElementById('empty');
+const slideStatus = document.getElementById('slide-status');
+const recentSlides = new Map();
+const recentSlideLimit = 4;
 const sort = params.get('sort') === 'taken' ? 'taken' : 'upload';
 const order = params.get('order') === 'asc' ? 'asc' : 'desc';
 const dir = (params.get('dir') || '').replace(/^\/+/, '').replace(/\\/g, '/').trim();
@@ -19,45 +22,88 @@ let index = 0;
 let items = [];
 let timer;
 let pendingImage;
+let failedSource;
 let idleTimer;
 let loading = false;
 
-function render() {
-  const photo = items[index];
-  image.hidden = !photo;
-  empty.hidden = Boolean(photo);
-  if (photo) {
-    const source = photo.url + '?v=' + photo.ts;
-    if (image.getAttribute('src') !== source) {
-      cancelAdvance();
-      image.src = source;
-      const decoding = image.decode();
-      pendingImage = decoding;
-      decoding.catch(() => {}).then(() => {
-        if (pendingImage !== decoding) return;
-        pendingImage = undefined;
-        schedule();
-      });
-    }
-    image.alt = photo.cap || text('Photo {number}', { number: index + 1 });
-  } else {
-    image.removeAttribute('src');
-    pendingImage = undefined;
-  }
+function photoSource(photo) { return photo.url + '?v=' + photo.ts; }
+
+function updateDetails(photo) {
   document.getElementById('caption').textContent = photo?.cap || '';
   document.getElementById('time').textContent = photo
     ? new Date(sort === 'taken' ? (photo.tk || photo.ts) : photo.ts).toLocaleString(uiLanguage) : '';
   document.getElementById('count').textContent = (photo ? index + 1 : 0) + ' / ' + items.length;
-  document.getElementById('speed').textContent = text('{seconds}s per photo', { seconds: speedFormat.format(interval) });
+  if (photo) image.alt = photo.cap || text('Photo {number}', { number: index + 1 });
 }
 
-function show(position) {
+function displaySlide(candidate, photo, source) {
+  candidate.id = 'slide';
+  image.replaceWith(candidate);
+  image = candidate;
+  empty.hidden = true;
+  slideStatus.textContent = '';
+  updateDetails(photo);
+
+  recentSlides.delete(source);
+  recentSlides.set(source, candidate);
+  if (recentSlides.size > recentSlideLimit) recentSlides.delete(recentSlides.keys().next().value);
+}
+
+function render(manual = false) {
+  document.getElementById('speed').textContent = text('{seconds}s per photo', { seconds: speedFormat.format(interval) });
+  const photo = items[index];
+  const source = photo ? photoSource(photo) : null;
+  if (pendingImage && pendingImage.getAttribute('src') !== source) {
+    const superseded = pendingImage;
+    pendingImage = undefined;
+    superseded.removeAttribute('src');
+  }
+  if (!photo) {
+    image.hidden = true;
+    image.removeAttribute('src');
+    empty.hidden = false;
+    slideStatus.textContent = '';
+    updateDetails();
+    return;
+  }
+  if (image.getAttribute('src') === source) {
+    slideStatus.textContent = '';
+    updateDetails(photo);
+    return;
+  }
+  if (manual) slideStatus.textContent = text('Loading photo…');
+  if (pendingImage || failedSource === source) return;
+
+  cancelAdvance();
+  const cached = recentSlides.get(source);
+  if (cached) {
+    displaySlide(cached, photo, source);
+    schedule();
+    return;
+  }
+  const candidate = new Image();
+  pendingImage = candidate;
+  candidate.src = source;
+  candidate.decode().then(() => {
+    if (pendingImage !== candidate) return;
+    pendingImage = undefined;
+    displaySlide(candidate, items[index], source);
+    schedule();
+  }, () => {
+    if (pendingImage !== candidate) return;
+    pendingImage = undefined;
+    failedSource = source;
+    slideStatus.textContent = text('Could not load photo.');
+    schedule();
+  });
+}
+
+function show(position, manual) {
   if (!items.length) return;
   index = (position + items.length) % items.length;
-  render();
+  failedSource = undefined;
+  render(manual);
 }
-function next() { show(index + 1); }
-function prev() { show(index - 1); }
 
 function randomOrder(photos) {
   return photos.map(photo => [Math.random(), photo])
@@ -72,12 +118,22 @@ async function refreshList() {
   else if (dir) query.set('dir', dir);
   try {
     const response = await fetch('/list?' + query, { cache: 'no-store' });
-    if (response.status === 410) {
+    if (response.status === 403 || response.status === 410) {
       location.reload();
       return;
     }
     if (!response.ok) throw new Error('Photo list unavailable');
     const incoming = (await response.json()).items || [];
+    const incomingSources = new Set(incoming.map(photoSource));
+    for (const source of recentSlides.keys()) {
+      if (!incomingSources.has(source)) recentSlides.delete(source);
+    }
+    if (!incomingSources.has(image.getAttribute('src'))) {
+      image.hidden = true;
+      image.removeAttribute('src');
+      empty.hidden = false;
+      updateDetails();
+    }
     const current = items[index]?.url;
     const previousUrls = new Set(items.map(photo => photo.url));
     const added = incoming.filter(photo => !previousUrls.has(photo.url));
@@ -87,6 +143,7 @@ async function refreshList() {
     items.splice(currentIndex + 1, 0, ...(shuffle ? randomOrder(added) : added));
     index = Math.max(0, currentIndex);
     empty.textContent = text('Waiting for photos…');
+    if (items.length < 2) failedSource = undefined;
     render();
     if (items.length < 2) cancelAdvance();
     else if (timer === undefined) schedule();
@@ -106,7 +163,7 @@ function schedule() {
   if (paused || pendingImage || items.length < 2) return;
   timer = setTimeout(() => {
     timer = undefined;
-    next();
+    show(index + 1);
   }, interval * 1000);
 }
 
@@ -115,8 +172,8 @@ function togglePause() {
   pause.textContent = text(paused ? 'Play' : 'Pause');
   schedule();
 }
-function step(callback) {
-  callback();
+function step(offset) {
+  show(index + offset, true);
   schedule();
 }
 function toggleFullscreen() {
@@ -130,8 +187,8 @@ function showControls() {
   idleTimer = setTimeout(() => wrap.classList.add('idle'), 2500);
 }
 
-document.getElementById('previous').onclick = () => step(prev);
-document.getElementById('next').onclick = () => step(next);
+document.getElementById('previous').onclick = () => step(-1);
+document.getElementById('next').onclick = () => step(1);
 document.getElementById('hint').hidden = params.get('hint') === '0';
 pause.onclick = togglePause;
 fullscreen.hidden = !document.fullscreenEnabled;
@@ -147,9 +204,10 @@ window.addEventListener('keydown', event => {
   if (key === ' ' && !event.target.closest?.('button, a, summary')) {
     event.preventDefault();
     togglePause();
-  } else if (key === 'arrowright') step(next);
-  else if (key === 'arrowleft') step(prev);
-  else if (key === 'f') toggleFullscreen();
+  } else if (key === 'arrowright' || key === 'arrowleft') {
+    event.preventDefault();
+    step(key === 'arrowright' ? 1 : -1);
+  } else if (key === 'f') toggleFullscreen();
   else if (key === 'r') refreshList();
   else if (key === 's') shuffle = !shuffle;
   else if (['+', '=', 'arrowup', '-', '_', 'arrowdown'].includes(key)) {

@@ -90,6 +90,7 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
 
 * Query params: `interval=<secs>` (default 6), `shuffle=1`, `sort=upload|taken`, `order=asc|desc`, `hint=0` to hide help.
 * Keyboard: Space (pause), arrows, F (fullscreen), R (refresh list), S (toggle shuffle), +/- to adjust speed.
+* The active tab keeps its four most recently shown originals for quick stepping. A new photo loads when selected, and the previous photo stays on screen until the new one is ready.
 * Refreshes list every 10 s. New images are incorporated smoothly.
 
 ### Admin UI

@@ -13,6 +13,7 @@ async function slideshow({ initial = 'ab', slowPhoto, query = '?interval=6' } = 
   const tasks = new Map();
   const elements = new Map();
   const frames = [];
+  const requests = [];
   let now = 0;
   let id = 0;
   let listed = photos(initial);
@@ -21,22 +22,26 @@ async function slideshow({ initial = 'ab', slowPhoto, query = '?interval=6' } = 
     return id;
   }
 
-  const image = {
-    source: null,
+  class TestImage {
+    source = null;
     set src(value) {
       this.source = value;
-      frames.push([now, value]);
-    },
-    getAttribute() { return this.source; },
-    removeAttribute() { this.source = null; },
+      requests.push([now, value]);
+    }
+    getAttribute() { return this.source; }
+    removeAttribute() { this.source = null; }
+    replaceWith(candidate) {
+      frames.push([now, candidate.source]);
+      elements.set('slide', candidate);
+    }
     decode() {
       if (this.source === sourceFor(slowPhoto)) {
         return new Promise(resolve => schedule(resolve, 5000));
       }
       return Promise.resolve();
-    },
-  };
-  elements.set('slide', image);
+    }
+  }
+  elements.set('slide', new TestImage());
 
   vm.runInNewContext(script, {
     document: {
@@ -50,6 +55,7 @@ async function slideshow({ initial = 'ab', slowPhoto, query = '?interval=6' } = 
     window: { addEventListener() {} },
     location: { search: query },
     fetch: async () => ({ ok: true, status: 200, json: async () => ({ items: listed }) }),
+    Image: TestImage,
     URLSearchParams,
     uiLanguage: 'en',
     text: message => message,
@@ -61,9 +67,12 @@ async function slideshow({ initial = 'ab', slowPhoto, query = '?interval=6' } = 
 
   return {
     frames,
+    requests,
+    status() { return elements.get('slide-status').textContent; },
     setPhotos(names) { listed = photos(names); },
     click(name) { elements.get(name).onclick(); },
     async advanceTo(target) {
+      await flush();
       for (;;) {
         const entry = [...tasks].sort((a, b) => a[1].time - b[1].time)[0];
         if (!entry || entry[1].time > target) break;
@@ -96,9 +105,57 @@ test('a third upload waits for the next advance and gets its full interval', asy
 test('a slow image decodes before the display interval starts', async () => {
   const show = await slideshow({ initial: 'abc', slowPhoto: 'a' });
   await show.advanceTo(10999);
-  assert.deepEqual(show.frames, [frame(0, 'a')]);
+  assert.deepEqual(show.requests, [frame(0, 'a')]);
+  assert.deepEqual(show.frames, [frame(5000, 'a')]);
   await show.advanceTo(11000);
   assert.deepEqual(show.frames.at(-1), frame(11000, 'b'));
+});
+
+test('manual stepping retains the visible photo and reuses recently displayed originals', async () => {
+  const show = await slideshow({ initial: 'abc', slowPhoto: 'b' });
+  show.click('pause');
+  await show.advanceTo(1000);
+  show.click('next');
+  await show.advanceTo(3000);
+  assert.deepEqual(show.frames, [frame(0, 'a')]);
+  assert.equal(show.status(), 'Loading photo…');
+
+  show.click('previous');
+  await show.advanceTo(6000);
+  assert.deepEqual(show.frames, [frame(0, 'a')]);
+  assert.equal(show.status(), '');
+
+  show.click('next');
+  await show.advanceTo(11000);
+  assert.deepEqual(show.frames.at(-1), frame(11000, 'b'));
+  show.click('previous');
+  show.click('next');
+  assert.deepEqual(show.frames.slice(-2), [frame(11000, 'a'), frame(11000, 'b')]);
+  assert.deepEqual(show.requests, [frame(0, 'a'), frame(1000, 'b'), frame(6000, 'b')]);
+});
+
+test('rapidly stepping past a slow photo does not let it replace the next photo', async () => {
+  const show = await slideshow({ initial: 'abc', slowPhoto: 'b' });
+  show.click('pause');
+  await show.advanceTo(1000);
+  show.click('next');
+  await show.advanceTo(1500);
+  show.click('next');
+  await show.advanceTo(8000);
+  assert.deepEqual(show.frames, [frame(0, 'a'), frame(1500, 'c')]);
+});
+
+test('a photo removed by a list refresh is released from the slideshow cache', async () => {
+  const show = await slideshow({ initial: 'abc' });
+  show.click('pause');
+  show.click('next');
+  show.setPhotos('bc');
+  await show.advanceTo(10000);
+  show.setPhotos('abc');
+  await show.advanceTo(20000);
+  show.click('next');
+  await show.advanceTo(20000);
+  assert.deepEqual(show.requests, [frame(0, 'a'), frame(0, 'b'), frame(20000, 'a')]);
 });
 
 test('manual navigation and pause keep their own timing across list refreshes', async () => {

@@ -11,6 +11,8 @@
   "Add photos": "Lägg till foton",
   "Add the first photo": "Lägg till det första fotot",
   "Loading photos…": "Laddar foton…",
+  "Loading photo…": "Laddar foto…",
+  "Could not load photo.": "Det gick inte att ladda fotot.",
   "No photos yet": "Inga foton än",
   "Waiting for photos…": "Väntar på foton…",
   "Could not load photos.": "Det gick inte att ladda fotona.",

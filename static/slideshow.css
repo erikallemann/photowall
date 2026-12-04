@@ -9,6 +9,17 @@
 #wrap::backdrop { background: var(--paper); }
 #slide { display: block; max-width: 100%; max-height: 100dvh; object-fit: contain; }
 #empty { color: var(--muted); font: clamp(1.55rem, 5vw, 3rem) var(--display-font); }
+#slide-status {
+  position: absolute;
+  inset: .85rem .85rem auto auto;
+  margin: 0;
+  padding: .3rem .6rem;
+  background: var(--scrim);
+  color: var(--ink);
+  border-radius: .5rem;
+  pointer-events: none;
+}
+#slide-status:empty { padding: 0; }
 .overlay {
   position: absolute;
   inset-inline: 0;
