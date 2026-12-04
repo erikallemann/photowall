@@ -66,6 +66,8 @@ button:hover, .button:hover { border-color: var(--accent); }
 .primary:hover { background: var(--accent-hover); }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
 .wordmark { font-weight: 740; letter-spacing: -.035em; text-decoration: none; }
+h1 a { color: inherit; text-decoration: none; }
+h1 a:hover { text-decoration: underline; text-underline-offset: .15em; }
 .guest-bar {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

@@ -264,6 +264,7 @@ def test_matildasdag_branding_on_guest_views(client, monkeypatch, language):
     for path in ("/", "/wall", "/wall?display=1", "/slideshow"):
         page = client.get(path).get_data(as_text=True)
         assert "Matildas Dag" in page
+        assert re.search(r'<a(?: class="wordmark")? href="/">Matildas Dag</a>', page)
         assert f'href="/admin">{organizer_label}</a>' in page
         assert 'href="/download"' not in page
     monkeypatch.setattr(photowall, "ALLOW_UPLOAD", False)
@@ -272,6 +273,7 @@ def test_matildasdag_branding_on_guest_views(client, monkeypatch, language):
     monkeypatch.setattr(photowall, "VIEW_PIN", "viewer")
     locked = client.get("/").get_data(as_text=True)
     assert "Matildas Dag" in locked
+    assert 'href="/">Matildas Dag</a>' in locked
     assert 'id="uploadForm"' not in locked
 
 

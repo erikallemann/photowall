@@ -15,7 +15,7 @@
   {% endif %}
   <div class="wall-heading{% if projector %} guest-bar{% endif %}">
     <div>
-      <h1>{{ event_name if projector and event_name else t('Photo wall') }}</h1>
+      <h1>{% if projector and event_name %}<a href="{{ url_for('root') }}">{{ event_name }}</a>{% else %}{{ t('Photo wall') }}{% endif %}</h1>
       <p id="status" role="status">{{ t('Loading photos…') }}</p>
     </div>
     {% if projector %}
@@ -75,7 +75,7 @@
   <img id="vimg" alt="">
   <button class="vnav vnext" id="vnext" type="button" aria-label="{{ t('Next photo') }}">›</button>
   <button class="vclose" id="vclose" type="button" aria-label="{{ t('Close photo viewer') }}" autofocus>×</button>
-  <div class="vhud"><div id="vcap"></div><div id="vcount"></div></div>
+  <div class="vhud"><div id="vcap"></div><div id="vstatus" role="status"></div><div id="vcount"></div></div>
 </dialog>
 {% include 'ui_scripts.html' %}
 <script src="{{ url_for('static', filename='wall.js') }}"></script>

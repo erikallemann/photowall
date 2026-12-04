@@ -7,7 +7,7 @@
 <body>
 <main>
   <div class="guest-heading">
-    <div class="wordmark">{{ event_name or 'Photowall' }}</div>
+    <a class="wordmark" href="{{ url_for('root') }}">{{ event_name or 'Photowall' }}</a>
     {% include 'appearance_controls.html' %}
   </div>
   <h1>{{ t('Enter the view PIN') }}</h1>

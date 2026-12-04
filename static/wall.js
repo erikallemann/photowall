@@ -4,7 +4,10 @@ const grid = document.getElementById('grid');
 const empty = document.getElementById('empty');
 const status = document.getElementById('status');
 const viewer = document.getElementById('viewer');
-const viewerImage = document.getElementById('vimg');
+let viewerImage = document.getElementById('vimg');
+const viewerStatus = document.getElementById('vstatus');
+const recentViewerImages = new Map();
+const recentViewerImageLimit = 4;
 const fullscreen = document.getElementById('fullscreen');
 const dateFormat = new Intl.DateTimeFormat(uiLanguage, {
   month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
@@ -17,6 +20,7 @@ let timer;
 let latestRequest = 0;
 let viewing = [];
 let currentPhoto = 0;
+let pendingViewerImage;
 let touchStart;
 let sort = params.get('sort') === 'taken' ? 'taken' : 'upload';
 let order = params.get('order') === 'asc' ? 'asc' : 'desc';
@@ -140,6 +144,8 @@ function dateFor(photo) {
   return new Date(sort === 'taken' ? (photo.tk || photo.ts) : photo.ts);
 }
 
+function photoSource(photo) { return photo.url + '?v=' + photo.ts; }
+
 function createCard(photo, date) {
   const card = document.createElement('article');
   card.className = 'card';
@@ -150,7 +156,7 @@ function createCard(photo, date) {
   image.loading = projector ? 'eager' : 'lazy';
   image.decoding = 'async';
   image.alt = '';
-  image.src = photo.url + '?v=' + photo.ts + '&size=tile';
+  image.src = photoSource(photo) + '&size=tile';
   button.append(image);
   card.append(button);
 
@@ -203,7 +209,7 @@ async function load() {
   if (dirs.length) query.set('dirs', dirs.join(','));
   try {
     const response = await fetch('/list?' + query, { cache: 'no-store' });
-    if (response.status === 410) {
+    if (response.status === 403 || response.status === 410) {
       window.location.reload();
       return;
     }
@@ -212,6 +218,10 @@ async function load() {
     if (request !== latestRequest) return;
     const listKey = JSON.stringify([sort, incoming]);
     if (listKey !== lastList) {
+      const incomingSources = new Set(incoming.map(photoSource));
+      for (const source of recentViewerImages.keys()) {
+        if (!incomingSources.has(source)) recentViewerImages.delete(source);
+      }
       items = incoming;
       render();
       lastList = listKey;
@@ -226,13 +236,68 @@ async function load() {
   }
 }
 
+function cancelViewerLoad() {
+  const pending = pendingViewerImage;
+  pendingViewerImage = undefined;
+  pending?.removeAttribute('src');
+}
+
+function displayViewerImage(candidate, alt) {
+  candidate.id = 'vimg';
+  candidate.alt = alt;
+  viewerImage.replaceWith(candidate);
+  viewerImage = candidate;
+}
+
+function showOriginal(candidate, source, alt) {
+  displayViewerImage(candidate, alt);
+  viewerStatus.textContent = '';
+  recentViewerImages.delete(source);
+  recentViewerImages.set(source, candidate);
+  if (recentViewerImages.size > recentViewerImageLimit) {
+    recentViewerImages.delete(recentViewerImages.keys().next().value);
+  }
+}
+
 function showPhoto(index) {
+  if (!viewing.length) return;
   currentPhoto = (index + viewing.length) % viewing.length;
   const photo = viewing[currentPhoto];
-  viewerImage.src = photo.url + '?v=' + photo.ts;
-  viewerImage.alt = photo.cap || text('Photo {number}', { number: currentPhoto + 1 });
+  const source = photoSource(photo);
+  const alt = photo.cap || text('Photo {number}', { number: currentPhoto + 1 });
   document.getElementById('vcap').textContent = [photo.cap, dateFormat.format(dateFor(photo))].filter(Boolean).join(' · ');
   document.getElementById('vcount').textContent = (currentPhoto + 1) + ' / ' + viewing.length;
+  if (pendingViewerImage?.getAttribute('src') === source || viewerImage.getAttribute('src') === source) return;
+
+  cancelViewerLoad();
+  const cached = recentViewerImages.get(source);
+  if (cached) {
+    showOriginal(cached, source, alt);
+    return;
+  }
+
+  const preview = new Image();
+  preview.className = 'viewer-preview';
+  preview.fetchPriority = 'high';
+  preview.addEventListener('load', () => {
+    preview.style.setProperty('--viewer-preview-width', 100 * preview.naturalWidth / preview.naturalHeight + 'dvh');
+  }, { once: true });
+  preview.src = source + '&size=tile';
+  displayViewerImage(preview, alt);
+  viewerStatus.textContent = text('Loading photo…');
+
+  const candidate = new Image();
+  pendingViewerImage = candidate;
+  candidate.src = source;
+  candidate.decode().then(() => {
+    if (pendingViewerImage !== candidate) return;
+    pendingViewerImage = undefined;
+    showOriginal(candidate, source, alt);
+  }, () => {
+    if (pendingViewerImage !== candidate) return;
+    pendingViewerImage = undefined;
+    viewerStatus.textContent = text('Could not load photo.');
+  });
 }
 
 grid.addEventListener('click', event => {
@@ -246,9 +311,14 @@ document.getElementById('vclose').onclick = () => viewer.close();
 document.getElementById('vprev').onclick = () => showPhoto(currentPhoto - 1);
 document.getElementById('vnext').onclick = () => showPhoto(currentPhoto + 1);
 viewer.addEventListener('click', event => { if (event.target === viewer) viewer.close(); });
+viewer.addEventListener('close', () => {
+  if (!viewer.open) cancelViewerLoad();
+});
 viewer.addEventListener('keydown', event => {
-  if (event.key === 'ArrowLeft') showPhoto(currentPhoto - 1);
-  if (event.key === 'ArrowRight') showPhoto(currentPhoto + 1);
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    event.preventDefault();
+    showPhoto(currentPhoto + (event.key === 'ArrowLeft' ? -1 : 1));
+  }
 });
 viewer.addEventListener('touchstart', event => {
   touchStart = event.touches.length === 1 ? event.touches[0] : null;

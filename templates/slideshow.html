@@ -11,7 +11,7 @@
   <img id="slide" alt="" hidden>
   <p id="empty">{{ t('Waiting for photos…') }}</p>
   <header class="guest-bar screen-header overlay">
-    <h1>{{ event_name or t('Slideshow') }}</h1>
+    <h1>{% if event_name %}<a href="{{ url_for('root') }}">{{ event_name }}</a>{% else %}{{ t('Slideshow') }}{% endif %}</h1>
     {% include 'appearance_controls.html' %}
     {% include 'guest_navigation.html' %}
   </header>
