@@ -146,6 +146,7 @@ def ui_translation_context():
         "ui_lang": language,
         "ui_strings": strings,
         "can_upload": _uploads_enabled(),
+        "organizer_available": bool(ADMIN_PIN),
         "event_name": "Matildas Dag" if EVENT_BRAND == "matildasdag" else None,
         "t": lambda message: strings.get(message, message),
     }

@@ -75,6 +75,8 @@ button:hover, .button:hover { border-color: var(--accent); }
 .guest-header { padding-block: .55rem .4rem; border-bottom: 1px solid var(--line); }
 .guest-bar > .view-nav { grid-column: 1 / -1; }
 .view-nav { display: flex; flex-wrap: wrap; gap: .2rem; font-size: .875rem; }
+.view-nav-display { display: flex; gap: inherit; }
+.view-nav-display > :only-child { flex: 1; }
 .view-link {
   display: inline-flex;
   align-items: center;
@@ -96,7 +98,7 @@ button:hover, .button:hover { border-color: var(--accent); }
   .view-link { padding-inline: .28rem; }
 }
 @media (max-width: 23rem) {
-  .view-nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .view-nav:not([data-organizer]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (min-width: 52rem) {
   .guest-bar { grid-template-columns: minmax(0, 1fr) auto auto; }

@@ -3,11 +3,19 @@
   ('root', url_for('root'), 'Add photos' if can_upload else 'Home'),
   ('wall', url_for('wall'), 'Photo wall'),
   ('slideshow', url_for('slideshow'), 'Slideshow'),
-  ('projector', url_for('wall', display=1), 'Big screen'),
 ] %}
-<nav class="view-nav" aria-label="{{ t('Main') }}">
-  {% for view, href, label in links %}
+{% macro view_link(view, href, label) %}
   {% set active = current_view == view %}
   <a class="view-link" href="{{ request.full_path if active and request.query_string else href }}"{% if active %} aria-current="page"{% endif %}>{{ t(label) }}</a>
+{% endmacro %}
+<nav class="view-nav" aria-label="{{ t('Main') }}"{% if organizer_available %} data-organizer{% endif %}>
+  {% for view, href, label in links %}
+    {{ view_link(view, href, label) }}
   {% endfor %}
+  <div class="view-nav-display">
+    {{ view_link('projector', url_for('wall', display=1), 'Big screen') }}
+    {% if organizer_available %}
+      {{ view_link('admin', url_for('admin'), 'Organizer') }}
+    {% endif %}
+  </div>
 </nav>

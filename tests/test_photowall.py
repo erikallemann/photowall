@@ -76,7 +76,7 @@ def test_home_wall_and_slideshow_render(client):
         ("/wall?sort=taken&order=asc", 1),
         ("/slideshow?interval=8", 2),
         ("/wall?display=1", 3),
-        ("/admin", None),
+        ("/admin", 4),
     ],
 )
 def test_guest_views_share_navigation_order_and_current_link(client, monkeypatch, path, current):
@@ -88,14 +88,11 @@ def test_guest_views_share_navigation_order_and_current_link(client, monkeypatch
     nav = re.search(r'<nav class="view-nav"[^>]*>(.*?)</nav>', html, re.DOTALL)
     assert nav
     links = re.findall(r'<a class="view-link" href="([^"]+)"([^>]*)>([^<]+)</a>', nav.group(1))
-    assert [label for _, _, label in links] == ["Add photos", "Photo wall", "Slideshow", "Big screen"]
-    destinations = ["/", "/wall", "/slideshow", "/wall?display=1"]
-    if current is not None:
-        destinations[current] = path
+    assert [label for _, _, label in links] == ["Add photos", "Photo wall", "Slideshow", "Big screen", "Organizer"]
+    destinations = ["/", "/wall", "/slideshow", "/wall?display=1", "/admin"]
+    destinations[current] = path
     assert [unescape(href) for href, _, _ in links] == destinations
-    assert [index for index, (_, attrs, _) in enumerate(links) if 'aria-current="page"' in attrs] == (
-        [] if current is None else [current]
-    )
+    assert [index for index, (_, attrs, _) in enumerate(links) if 'aria-current="page"' in attrs] == [current]
 
 
 def test_closed_uploads_use_home_in_guest_navigation(client):
@@ -214,6 +211,7 @@ def test_admin_sign_in_unlocks_view_delete_and_export_with_one_pin(client, monke
 
 def test_admin_access_is_unavailable_without_admin_pin(client, monkeypatch):
     monkeypatch.setattr(photowall, "ADMIN_PIN", "")
+    assert 'href="/admin"' not in client.get("/").get_data(as_text=True)
     assert client.get("/admin").status_code == 403
     assert client.get("/download", headers=ADMIN_HEADERS).status_code == 403
 
@@ -262,9 +260,11 @@ def test_matildasdag_branding_on_guest_views(client, monkeypatch, language):
     assert "Matildas Dag" in landing
     assert "dissertation" not in landing.lower()
     assert "Disputationsfest" not in landing
+    organizer_label = "Arrangör" if language == "sv" else "Organizer"
     for path in ("/", "/wall", "/wall?display=1", "/slideshow"):
         page = client.get(path).get_data(as_text=True)
         assert "Matildas Dag" in page
+        assert f'href="/admin">{organizer_label}</a>' in page
         assert 'href="/download"' not in page
     monkeypatch.setattr(photowall, "ALLOW_UPLOAD", False)
     assert 'href="/download"' not in client.get("/").get_data(as_text=True)
