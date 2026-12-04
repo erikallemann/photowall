@@ -85,6 +85,9 @@ if event_deadline:
         raise ValueError("EVENT_EXPIRES_AT must include a timezone")
     EVENT_EXPIRES_AT = deadline.timestamp()
 ALLOW_UPLOAD = os.environ.get("ALLOW_UPLOAD", "0").strip().lower() in {"1","true","yes","on"}
+PUBLIC_UPLOAD_PAGE = os.environ.get("PHOTOWALL_PUBLIC_UPLOAD_PAGE", "0").strip().lower() in {
+    "1", "true", "yes", "on"
+}
 
 # Simple metadata cache so we don't parse EXIF on every request
 METADB_PATH = DATA_DIR / "metadata_index.json"
@@ -476,10 +479,11 @@ def enter_pin():
 
 @app.get("/")
 def root():
-    if not _has_view_access():
+    uploads_enabled = _uploads_enabled()
+    if not (PUBLIC_UPLOAD_PAGE and uploads_enabled) and not _has_view_access():
         html = render_template("locked.html")
         return Response(html, mimetype="text/html")
-    if _uploads_enabled():
+    if uploads_enabled:
         html = render_template("upload_form.html")
     else:
         note = f"Source: {PHOTO_DIR}"

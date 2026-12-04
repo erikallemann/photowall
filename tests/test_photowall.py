@@ -407,6 +407,20 @@ def test_uploads_are_disabled_by_default(client):
     _assert_no_upload(client)
 
 
+def test_public_upload_page_keeps_gallery_locked(upload_client, monkeypatch):
+    monkeypatch.setattr(photowall, "VIEW_PIN", "viewer")
+    monkeypatch.setattr(photowall, "PUBLIC_UPLOAD_PAGE", False)
+    assert 'id="uploadForm"' not in upload_client.get("/").get_data(as_text=True)
+
+    monkeypatch.setattr(photowall, "PUBLIC_UPLOAD_PAGE", True)
+    assert 'id="uploadForm"' in upload_client.get("/").get_data(as_text=True)
+    assert _upload_photo(upload_client, _small_jpeg_bytes()).status_code == 201
+    assert upload_client.get("/list").status_code == 403
+
+    monkeypatch.setattr(photowall, "ALLOW_UPLOAD", False)
+    assert 'id="uploadForm"' not in upload_client.get("/").get_data(as_text=True)
+
+
 @pytest.mark.parametrize("external_library", [False, True])
 def test_uploads_require_a_writable_local_library(upload_client, monkeypatch, tmp_path, external_library):
     if external_library:
