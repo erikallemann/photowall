@@ -297,6 +297,47 @@ def test_public_photo_keeps_immutable_cache(client):
     assert response.headers["Cache-Control"] == "public, max-age=604800, immutable"
 
 
+def test_tile_thumbnail_follows_original_access_orientation_and_replacement(client, monkeypatch):
+    monkeypatch.setattr(photowall, "VIEW_PIN", "viewer")
+    path = photowall.UPLOAD_DIR / "portrait.jpg"
+    exif = Image.Exif()
+    exif[274] = 6
+    Image.new("RGB", (1600, 1000), "red").save(path, exif=exif)
+    original = path.read_bytes()
+    url = "/uploads/portrait.jpg?v=123"
+    tile = url + "&size=tile"
+    headers = {"X-View-Pin": "viewer"}
+
+    assert client.get(tile).status_code == 403
+    preview = client.get(tile, headers=headers)
+    assert preview.status_code == 200
+    assert len(preview.data) < len(original)
+    assert preview.headers["Cache-Control"] == "private, no-store"
+    with Image.open(io.BytesIO(preview.data)) as image:
+        assert image.size == (400, 640)
+    assert client.get(url, headers=headers).data == original
+
+    Image.new("RGB", (1600, 1000), "blue").save(path)
+    replacement = client.get(tile, headers=headers)
+    with Image.open(io.BytesIO(replacement.data)) as image:
+        assert image.size == (640, 400)
+        assert image.getpixel((0, 0))[2] > 200
+
+    assert client.post("/delete", json={"name": path.name}, headers=ADMIN_HEADERS).status_code == 204
+    assert client.get(tile, headers=headers).status_code == 404
+
+
+def test_tile_thumbnail_preserves_transparent_and_animated_originals(client):
+    transparent = photowall.UPLOAD_DIR / "transparent.png"
+    animated = photowall.UPLOAD_DIR / "animated.gif"
+    Image.new("RGBA", (800, 600), (0, 0, 0, 0)).save(transparent)
+    Image.new("RGB", (800, 600), "red").save(
+        animated, save_all=True, append_images=[Image.new("RGB", (800, 600), "blue")], duration=100,
+    )
+    for path in (transparent, animated):
+        assert client.get(f"/uploads/{path.name}?size=tile").data == path.read_bytes()
+
+
 @pytest.mark.parametrize("library_mode", [False, True])
 def test_private_photo_access_including_range_and_revalidation(client, monkeypatch, tmp_path, library_mode):
     monkeypatch.setattr(photowall, "VIEW_PIN", "viewer")
@@ -358,7 +399,7 @@ def test_viewer_access_ends_at_event_deadline(client, monkeypatch):
     assert listing.headers["Cache-Control"] == "no-store"
     item = listing.json["items"][0]
     original = client.get(item["url"])
-    tile_url = f"{item['url']}?v={item['ts']}"
+    tile_url = f"{item['url']}?v={item['ts']}&size=tile"
     assert original.status_code == 200
     assert client.get(tile_url).data == original.data
     assert client.get("/download").status_code == 403
@@ -726,6 +767,9 @@ def test_upload_accepts_12_megapixel_jpeg_with_auxiliary_image(upload_client, mo
     saved, = photowall.UPLOAD_DIR.iterdir()
     assert saved.suffix == ".jpeg"
     assert upload_client.get(f"/uploads/{saved.name}").data == photo
+    preview = upload_client.get(f"/uploads/{saved.name}?size=tile")
+    with Image.open(io.BytesIO(preview.data)) as image:
+        assert image.size == (640, 480)
 
 
 @pytest.mark.parametrize(("frame_limit", "total_limit"), [(15, 100), (16, 19)])

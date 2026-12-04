@@ -72,7 +72,7 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
 * `POST /delete` — Delete one file. Header `X-Admin-Pin: <pin>` must match `ADMIN_PIN`. Returns `204` on success.
 * `POST /rescan` — Re-parse EXIF for all images. Header `X-Admin-Pin` required.
 * `GET /download` — Requires an organizer session or `X-Admin-Pin`. Streams a ZIP of uploaded images with a self-contained `index.html` gallery. Extract the ZIP and open `index.html` locally for thumbnails, filename captions, keyboard navigation, slideshow and full screen where supported. It preserves the original file bytes and names. The extracted gallery has no PIN gate. An external `PHOTO_ROOT` returns 409.
-* `GET /uploads/<filename>` — Serves the photo subject to viewer access. Tiles and slideshow use these same URLs. PIN-protected responses use `private, no-store`.
+* `GET /uploads/<filename>` — Serves the original photo subject to viewer access. Wall and big-screen tiles request `size=tile` for a JPEG preview up to 640 pixels per side. Animation, transparency, and files without a smaller preview use the original. The process caches up to 64 preview results in memory. Preview and PIN-protected responses use `private, no-store`. The slideshow and full-size viewer use the original photo URL.
 
 ### Sorting Logic
 

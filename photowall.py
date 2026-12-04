@@ -15,13 +15,16 @@ Env:
 
 import hmac, os, re, json, time, secrets, struct, tempfile, zipfile
 from datetime import datetime
-from functools import cache
+from functools import cache, lru_cache
+from io import BytesIO
 from pathlib import Path
+from stat import S_ISREG
 from typing import Optional
 from urllib.parse import quote, unquote
 from flask import Flask, request, send_from_directory, jsonify, Response, send_file, after_this_request, session, redirect, render_template, render_template_string, abort
-from PIL import Image
+from PIL import Image, ImageOps
 from werkzeug.exceptions import BadRequest, RequestEntityTooLarge
+from werkzeug.security import safe_join
 
 # ---------- Paths & config ----------
 BASE = Path(__file__).resolve().parent
@@ -61,6 +64,7 @@ MAX_UPLOAD_REQUEST_BYTES = MAX_BYTES + 64 * 1024
 MAX_FRAME_PIXELS = 25_000_000
 MAX_FRAMES = 100
 MAX_TOTAL_PIXELS = 60_000_000
+TILE_SIZE = (640, 640)
 UPLOAD_FORMATS = {".jpg": "JPEG", ".jpeg": "JPEG", ".png": "PNG", ".gif": "GIF", ".webp": "WEBP"}
 UPLOAD_MIME_TYPES = {
     "JPEG": ("image/jpeg", "image/jpg", "image/pjpeg"),
@@ -1086,6 +1090,31 @@ def download_zip():
         conditional=True,
     )
 
+@lru_cache(maxsize=64)
+def _tile_thumbnail(path: str, file_size: int, modified_ns: int, changed_ns: int) -> bytes | None:
+    # Both timestamps are part of the cache key so replacements get a fresh preview.
+    image_format = UPLOAD_FORMATS.get(Path(path).suffix.lower())
+    if not image_format:
+        return None
+    try:
+        with Image.open(path, formats=[image_format]) as source:
+            if source.width * source.height > MAX_FRAME_PIXELS or max(source.size) <= TILE_SIZE[0]:
+                return None
+            # Keep animation and transparency by serving the original in those cases.
+            if source.format != "MPO" and getattr(source, "is_animated", False):
+                return None
+            if "A" in source.getbands() or "transparency" in source.info:
+                return None
+            source.draft("RGB", TILE_SIZE)
+            image = ImageOps.exif_transpose(source).convert("RGB")
+            image.thumbnail(TILE_SIZE, Image.Resampling.LANCZOS)
+            with BytesIO() as preview:
+                image.save(preview, format="JPEG", quality=82, optimize=True)
+                return preview.getvalue() if preview.tell() < file_size else None
+    except (OSError, ValueError, SyntaxError, EOFError, IndexError, struct.error, Image.DecompressionBombError):
+        return None
+
+
 @app.get("/uploads/<path:filename>")
 def serve_upload(filename):
     if not _has_view_access():
@@ -1093,6 +1122,19 @@ def serve_upload(filename):
     basename = Path(filename).name
     if basename.startswith(UPLOAD_TEMP_PREFIX) and basename.endswith(UPLOAD_TEMP_SUFFIX):
         abort(404)
+    if request.args.get("size") == "tile":
+        path = safe_join(str(PHOTO_DIR), filename)
+        if path is None:
+            abort(404)
+        try:
+            info = os.stat(path)
+        except OSError:
+            abort(404)
+        if not S_ISREG(info.st_mode):
+            abort(404)
+        thumbnail = _tile_thumbnail(path, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        if thumbnail is not None:
+            return Response(thumbnail, mimetype="image/jpeg", headers={"Cache-Control": "private, no-store"})
     resp = send_from_directory(PHOTO_DIR, filename, conditional=True, etag=True)
     if not VIEW_PIN:
         resp.headers["Cache-Control"] = "public, max-age=604800, immutable"

@@ -150,7 +150,7 @@ function createCard(photo, date) {
   image.loading = projector ? 'eager' : 'lazy';
   image.decoding = 'async';
   image.alt = '';
-  image.src = photo.url + '?v=' + photo.ts;
+  image.src = photo.url + '?v=' + photo.ts + '&size=tile';
   button.append(image);
   card.append(button);
 
