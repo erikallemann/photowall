@@ -51,6 +51,7 @@ Environment variables read at startup:
 - `SECRET_KEY` – use an independent random signing secret shared by all workers. A single-process preview can use the generated process-local key.
 - `PHOTOWALL_SECURE_COOKIES` – set to `1` for an HTTPS deployment to send the session cookie with the `Secure` flag.
 - `EVENT_EXPIRES_AT` – optional viewer cutoff for a PIN-protected event, for example `2026-12-01T20:00:00Z`. Requires `VIEW_PIN` and a separate, securely generated `SECRET_KEY`. At that time, viewer pages, PIN entry, lists, photos and ZIP export return HTTP 410. File deletion is a separate operation.
+- `PHOTOWALL_PUBLIC_UPLOAD_PAGE=1` – lets guests open the home page without the viewer PIN while uploads are enabled. Gallery access still requires the viewer PIN, and uploads still require `UPLOAD_PIN` if configured.
 - `ALLOW_UPLOAD` – set to `1/true/on` to enable uploads; otherwise `/upload` returns HTTP 403.
 - `PHOTOWALL_DATA_DIR` – writable directory for uploads, the metadata index and temporary ZIP exports. Defaults to the application directory. Relative paths resolve from the application directory. The container uses `/data`.
 - `PHOTOWALL_LANGUAGE` – default UI language (`en` or `sv`, defaults to `en`). Guests can switch with **Svenska** or **English**. ZIP galleries use the language selected when downloaded.
