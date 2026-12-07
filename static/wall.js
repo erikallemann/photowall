@@ -24,7 +24,8 @@ let pendingViewerImage;
 let touchStart;
 let sort = params.get('sort') === 'taken' ? 'taken' : 'upload';
 let order = params.get('order') === 'asc' ? 'asc' : 'desc';
-let layout = params.get('layout') || localStorage.getItem('pw_layout') || 'columns';
+const preferredLayout = params.get('layout') || localStorage.getItem('pw_layout');
+let layout = preferredLayout === 'columns' ? 'columns' : 'rows';
 let uniform = (params.get('tiles') || localStorage.getItem('pw_uniform') || '0') === '1';
 let dirs = [];
 
@@ -37,7 +38,6 @@ if (!projector) {
     dirs = [];
   }
 }
-layout = layout === 'rows' ? 'rows' : 'columns';
 
 function updateUrl() {
   const url = new URL(location.href);
@@ -140,13 +140,17 @@ async function setupFolders() {
   renderFolders();
 }
 
-function dateFor(photo) {
-  return new Date(sort === 'taken' ? (photo.tk || photo.ts) : photo.ts);
+function timestampFor(photo) {
+  const taken = sort === 'taken' && photo.tk != null;
+  return {
+    date: new Date(taken ? photo.tk : photo.ts),
+    label: taken ? 'Taken {date}' : 'Uploaded {date}',
+  };
 }
 
 function photoSource(photo) { return photo.url + '?v=' + photo.ts; }
 
-function createCard(photo, date) {
+function createCard(photo, { date, label }) {
   const card = document.createElement('article');
   card.className = 'card';
   const button = document.createElement('button');
@@ -170,7 +174,7 @@ function createCard(photo, date) {
     }
     const stamp = document.createElement('time');
     stamp.dateTime = date.toISOString();
-    stamp.textContent = dateFormat.format(date);
+    stamp.textContent = text(label, { date: dateFormat.format(date) });
     meta.append(stamp);
     card.append(meta);
   }
@@ -181,9 +185,9 @@ function render() {
   const nextCards = new Map();
   let position = grid.firstElementChild;
   items.forEach((photo, index) => {
-    const date = dateFor(photo);
-    const key = JSON.stringify([photo.url, photo.ts, photo.cap, date.getTime()]);
-    const card = cards.get(key) || createCard(photo, date);
+    const timestamp = timestampFor(photo);
+    const key = JSON.stringify([photo.url, photo.ts, photo.cap, timestamp.date.getTime(), timestamp.label]);
+    const card = cards.get(key) || createCard(photo, timestamp);
     const button = card.firstElementChild;
     button.dataset.index = index;
     button.setAttribute('aria-label', photo.cap
@@ -265,7 +269,10 @@ function showPhoto(index) {
   const photo = viewing[currentPhoto];
   const source = photoSource(photo);
   const alt = photo.cap || text('Photo {number}', { number: currentPhoto + 1 });
-  document.getElementById('vcap').textContent = [photo.cap, dateFormat.format(dateFor(photo))].filter(Boolean).join(' · ');
+  const { date, label } = timestampFor(photo);
+  const formattedDate = dateFormat.format(date);
+  const stamp = projector ? formattedDate : text(label, { date: formattedDate });
+  document.getElementById('vcap').textContent = [photo.cap, stamp].filter(Boolean).join(' · ');
   document.getElementById('vcount').textContent = (currentPhoto + 1) + ' / ' + viewing.length;
   if (pendingViewerImage?.getAttribute('src') === source || viewerImage.getAttribute('src') === source) return;
 

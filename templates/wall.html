@@ -40,8 +40,8 @@
         </select>
         <label for="layout">{{ t('Layout') }}</label>
         <select id="layout">
-          <option value="columns">{{ t('Masonry') }}</option>
-          <option value="rows">{{ t('Grid') }}</option>
+          <option value="rows">{{ t('Grid (left to right)') }}</option>
+          <option value="columns">{{ t('Columns (top to bottom)') }}</option>
         </select>
         <label class="check"><input type="checkbox" id="uniform"> {{ t('Uniform tiles') }}</label>
         <details id="folderDetails">
@@ -64,7 +64,7 @@
   </div>
 </header>
 <main class="gallery">
-  <div id="grid" class="container columns"></div>
+  <div id="grid" class="container {{ 'columns' if projector else 'rows' }}"></div>
   <div id="empty" class="empty" hidden>
     <h2>{{ t('No photos yet') }}</h2>
     {% if can_upload and not projector %}<a class="button primary" href="/">{{ t('Add the first photo') }}</a>{% endif %}

@@ -77,11 +77,11 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
 ### Sorting Logic
 
 * UI options: **Uppladdad** (upload time) and **Tagen** (EXIF/IPTC taken time). Order asc/desc.
-* If `tk` is missing, fallback to `ts` for consistent ordering.
+* If `tk` is missing, the wall uses `ts` and labels the timestamp as uploaded.
 
 ### Wall UI
 
-* **Layouts**: `Kolumner` (CSS columns masonry) and `Raster` (responsive vertical grid with `auto-fill` and `minmax`).
+* **Layouts**: `Rutnät` (default) orders photos left to right across each row. `Kolumner` orders photos down each column.
 * **Uniform tiles** toggle: set fixed 4:3 crop using CSS `aspect-ratio` on images.
 * **Lightbox**: tap/click to open; arrow keys or swipe left/right to navigate; swipe down or Esc to close; prevents background scroll whilst open.
 * **Auto-refresh** list every 15 s (no-store fetch).
@@ -233,7 +233,7 @@ sudo systemctl reload caddy
 ## 11) Known Behaviors & Notes
 
 * **Sorting**: If EXIF "taken" time is missing, UI falls back to upload time.
-* **Layouts**: `Kolumner` are CSS columns (masonry). `Raster` is responsive vertical grid without horizontal scroll; both support "Uniform tiles".
+* **Layouts**: Both the row-ordered grid and the column layout support "Uniform tiles".
 * **Lightbox**: Prevents background scroll by fixing body position; supports swipe and keyboard.
 * **Slideshow**: Periodically refreshes list and integrates new images; supports shuffle and interval control.
 * **Uploads disabled**: `/upload` returns 403 unless `ALLOW_UPLOAD=1`.
