@@ -6,7 +6,7 @@ Both local layouts handled 250 acknowledged uploads per event with 25 concurrent
 
 ## Reproduce the local run
 
-The staging image runs one Gunicorn worker per event as UID and GID `10001`. Mount writable event storage at `/data` or set `PHOTOWALL_DATA_DIR`. The directory holds `uploads/`, `metadata_index.json` and temporary ZIPs. `GET /readyz` returns HTTP 204 once the worker can write to the runtime directories and scan the configured photo directory. It returns HTTP 503 if an established worker loses access to those paths. An unusable data directory can also prevent startup.
+The staging image runs one Gunicorn worker per event as UID and GID `10001`. Mount writable event storage at `/data` or set `PHOTOWALL_DATA_DIR`. The directory holds `uploads/`, `captions/`, `metadata_index.json` and temporary ZIPs. `GET /readyz` returns HTTP 204 once the worker can write to the runtime directories and scan the configured photo directory. It returns HTTP 503 if an established worker loses access to those paths. An unusable data directory can also prevent startup.
 
 Build from the MVP-03 branch, which includes the merged upload validation and inclusive multipart body limit from PR #3. Use Docker, cgroup v2 and the project's virtualenv. Allow disk space for both 2 GiB galleries and temporary ZIP copies on the host and in event storage.
 

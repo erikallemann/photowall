@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 import zlib
+from html import escape
 from html.parser import HTMLParser
 from http.client import HTTPConnection
 from pathlib import Path
@@ -716,12 +717,50 @@ def test_download_returns_zip_for_default_uploads_folder(client):
         assert zf.read("1700000000000-abcdef-party.jpg") == _small_jpeg_bytes()
 
 
+@pytest.mark.parametrize("caption", ["  Räksmörgås_你好 👩🏽‍🤝‍👩🏼 & <3  ", "😀" * 41])
+def test_upload_preserves_unicode_caption_in_list_and_zip(upload_client, monkeypatch, caption):
+    photo = _small_jpeg_bytes()
+    expected = caption.strip()[:40]
+    monkeypatch.setattr(photowall, "ADMIN_PIN", "moderator")
+    admin_headers = {"X-Admin-Pin": "moderator"}
+    assert _upload_photo(upload_client, photo, caption=caption).status_code == 201
+
+    monkeypatch.setattr(photowall, "_metadb", {})
+    item, = upload_client.get("/list?sort=taken").get_json()["items"]
+    assert item["cap"] == expected
+    assert upload_client.get(item["url"]).data == photo
+
+    response = upload_client.get("/download", headers=admin_headers)
+    with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+        assert set(archive.namelist()) == {item["name"], "index.html"}
+        assert archive.read(item["name"]) == photo
+        assert f"<figcaption>{escape(expected)}</figcaption>" in archive.read("index.html").decode("utf-8")
+
+    assert upload_client.post("/delete", json={"name": item["name"]}, headers=admin_headers).status_code == 204
+    assert not list((photowall.DATA_DIR / "captions").iterdir())
+
+
+def test_upload_removes_caption_if_photo_publication_fails(upload_client, monkeypatch):
+    caption_dir = photowall.DATA_DIR / "captions"
+
+    def fail_publish(path, target):
+        assert len(list(caption_dir.iterdir())) == 1
+        raise OSError("Could not publish test photo")
+
+    monkeypatch.setattr(Path, "replace", fail_publish)
+    with pytest.raises(OSError, match="Could not publish test photo"):
+        _upload_photo(upload_client, _small_jpeg_bytes(), caption="Räksmörgås 📷")
+    assert not list(caption_dir.iterdir())
+    assert not list(photowall.UPLOAD_DIR.iterdir())
+
+
 def test_download_gallery_has_local_links_and_escaped_captions(client):
     names = [
         '1700000000000-abcdef-party__Hello_&_"friends".jpg',
         'special #?% café.png',
         'photo__<img_src=x_onerror=alert(1)>.gif',
         'javascript:photo.webp',
+        "a" * 243 + "__legacy.jpg",
     ]
     for name in names:
         _seed_image(name)

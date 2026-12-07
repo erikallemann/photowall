@@ -19,7 +19,7 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
 
 * **Domain**: `example.com` (served by Caddy with TLS, adjust to your domain).
 * **App**: Flask app `photowall.py` running via **Gunicorn** bound to `127.0.0.1:8081` (user-level systemd service), reverse-proxied by **Caddy** on 443.
-* **Data storage**: Local folder `~/photowall/uploads/` with images. Lightweight EXIF cache in `metadata_index.json` at app root.
+* **Data storage**: Local folder `~/photowall/uploads/` with images and a sibling `captions/` folder for upload captions. Lightweight EXIF cache in `metadata_index.json` at app root.
   * When `PHOTO_ROOT` is set, the *browsed* folder becomes the source of images; the app defaults to **read-only** and can scan recursively.
 
 ---
@@ -31,6 +31,7 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
   photowall.py           # Flask app (single file)
   .venv/                 # Python virtualenv
   uploads/               # Image files (source of truth)
+  captions/              # UTF-8 upload captions, keyed by photo filename
   metadata_index.json    # Cache of parsed EXIF/IPTC taken-time
 ```
 
@@ -41,7 +42,7 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
 ### Tech
 
 * Python 3.10+, Flask, Gunicorn, Pillow (PIL) for EXIF/IPTC/XMP parsing.
-* No database; filenames and a small JSON cache suffice.
+* Storage uses local files.
 
 ### Storage & Filenames
 
@@ -49,6 +50,7 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
 
   * `TIMESTAMPMS-randhex-<basename>__optional_caption.ext`
   * Example: `1756651339565-3fcfcd-IMG_9722__hej.jpeg`
+* **Captions** are stored as UTF-8 text files in `captions/`. The filename suffix provides a fallback for older uploads.
 * **Upload time** is extracted from the filename prefix when present, else file mtime.
 * **Taken time** parsed from EXIF/IPTC/XMP via Pillow and cached in `metadata_index.json` (`{"taken_ms": <epoch_ms>}` per filename).
 
@@ -61,7 +63,7 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
 * `GET /list` — JSON listing of images: `[{name,url,ts,tk,cap}]`.
 
   * Query: `limit` (default 200, capped), `sort=upload|taken`, `order=asc|desc` (default desc), optional `before` ms.
-  * `ts` = upload timestamp (ms) when filenames follow the upload convention; otherwise falls back to file mtime. `tk` = taken timestamp (ms, may be null). `cap` = caption from filename if present.
+  * `ts` = upload timestamp (ms) when filenames follow the upload convention; otherwise falls back to file mtime. `tk` = taken timestamp (ms, may be null). `cap` = saved caption or the older caption from the filename.
 * `POST /upload` — **Disabled by default**; returns `403` unless `ALLOW_UPLOAD=1` set.
 
   * When enabled, send one `file` and an optional `caption` as multipart form data. Include `X-Upload-Pin` if `UPLOAD_PIN` is configured. Uploads require a writable local `uploads/` library.
@@ -70,7 +72,7 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
   * Invalid images return `400` and exceeded limits return `413`. Validated originals are published atomically in `uploads/` and return `201 OK`. The app removes staging files when a request fails.
 * `POST /delete` — Delete one file. Header `X-Admin-Pin: <pin>` must match `ADMIN_PIN`. Returns `204` on success.
 * `POST /rescan` — Re-parse EXIF for all images. Header `X-Admin-Pin` required.
-* `GET /download` — Creates a ZIP of uploaded images plus a self-contained `index.html` gallery and streams it (temp file cleaned up after send). Extract the ZIP and open `index.html` locally for thumbnails, filename captions, keyboard navigation, slideshow, and full-screen viewing where supported. No network connection or server is needed. Original image bytes and filenames are preserved; no embedded metadata is written. The extracted gallery has no PIN gate. Disabled when browsing an external `PHOTO_ROOT`.
+* `GET /download` — Creates a ZIP of uploaded images plus a self-contained `index.html` gallery and streams it (temp file cleaned up after send). Extract the ZIP and open `index.html` locally for thumbnails, upload captions, keyboard navigation, slideshow, and full-screen viewing where supported. No network connection or server is needed. Original image bytes and filenames are preserved; no embedded metadata is written. The extracted gallery has no PIN gate. Disabled when browsing an external `PHOTO_ROOT`.
 * `GET /uploads/<filename>` — Serves the photo subject to viewer access. Tiles and slideshow use these same URLs. PIN-protected responses use `private, no-store`.
 
 ### Sorting Logic
@@ -100,7 +102,7 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
 
 * **PINs via env**: `UPLOAD_PIN` and `ADMIN_PIN`.
 * **Uploads disabled** by default using `ALLOW_UPLOAD` flag. Return 403 when off.
-* File type allowlist and size cap. Captions sanitized into filenames.
+* File type allowlist and size cap. Filenames use sanitized caption text. The gallery reads the full saved caption where available.
 * Optional: image downscale and EXIF stripping (snippet suggested but not always enabled).
 
 ---
@@ -250,9 +252,8 @@ sudo systemctl reload caddy
 
 ## 13) Recovery & Backup
 
-* **Data to keep**: `uploads/` and `metadata_index.json` (can be rebuilt, but cache saves CPU).
-* **Backup**: simple rsync/zip of `~/photowall/uploads/`.
-* **Restore**: copy images back, run `/rescan` to rebuild taken-time cache.
+* **Data to keep**: Back up `uploads/` and `captions/` together. Keep `metadata_index.json` to avoid rebuilding the taken-time cache.
+* **Restore**: Copy the photo and caption directories back into the app's data directory. Run `/rescan` if the taken-time cache needs rebuilding.
 
 ---
 
