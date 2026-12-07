@@ -67,7 +67,7 @@ Important constraints:
 
 - Main app stays in `photowall.py`, including inline HTML/CSS/JS.
 - Dependencies should stay minimal: Flask and Pillow unless explicitly approved.
-- Data is file-based: `uploads/` plus `metadata_index.json`.
+- Data is file-based: `uploads/`, `captions/`, and `metadata_index.json`.
 - No database, object storage, frontend build step, or framework migration by default.
 
 ## Behavior To Preserve

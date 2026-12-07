@@ -36,10 +36,11 @@ where the browser supports it. Use Left/Right to browse, Space while the photo
 is focused to play/pause, and Escape to close the viewer (leave full screen first
 if necessary).
 
-Original image files and filenames are preserved. Captions still come from the
-existing filename convention; this feature does not write EXIF/IPTC/XMP metadata
-or change the upload caption's 40-character limit. The exported gallery needs no
-PIN to open, so share the ZIP only with its intended recipients.
+The ZIP preserves image files and filenames. Its gallery shows captions with
+their original Unicode text where available and reads older captions from the
+filenames. Keep `captions/` alongside `uploads/` when backing up the app's data
+directory. The exported gallery opens without a PIN, so share the ZIP only with
+its intended recipients.
 
 ## Configuration
 
