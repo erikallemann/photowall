@@ -10,7 +10,7 @@
   main{padding:16px; overflow-x: clip;}
   .container{min-height:60vh}
   .columns{column-width:280px;column-gap:var(--gap)}        /* vertical masonry */
-  .rows{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:var(--gap);overflow-x:clip;width:100%}
+  .rows{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:var(--gap);overflow-x:clip;width:100%}
   .rows .card{margin:0}
   .rows .card img{width:100%;height:auto;object-fit:cover}
 

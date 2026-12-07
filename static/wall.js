@@ -29,7 +29,8 @@ let cur   = -1;
 
 let sort   = P.get('sort')   || 'upload';
 let order  = P.get('order')  || 'desc';
-let layout = P.get('layout') || localStorage.getItem('pw_layout') || 'columns';
+const preferredLayout = P.get('layout') || localStorage.getItem('pw_layout');
+let layout = preferredLayout === 'columns' ? 'columns' : 'rows';
 let uniform = (P.get('tiles') || localStorage.getItem('pw_uniform') || '0') === '1';
 let dirs = [];
 try {
@@ -129,17 +130,21 @@ async function fetchList(){
   return d.items || [];
 }
 
+function photoStamp(photo){
+  const taken = sort === 'taken' && photo.tk != null;
+  const date = new Date(taken ? photo.tk : photo.ts);
+  return `${taken ? 'Taken' : 'Uploaded'}: ${date.toLocaleString()}`;
+}
+
 function render(){
   grid.innerHTML = '';
-  const labelMap = {upload:'Uploaded', taken:'Taken'};
-  const label = labelMap[sort] || 'Time';
-
   items.forEach((it,i)=>{
     const card = document.createElement('article'); card.className = 'card';
     const img  = document.createElement('img'); img.loading='lazy'; img.decoding='async'; img.alt=it.name; img.src=it.url+'?v='+it.ts;
     const meta = document.createElement('div'); meta.className='meta';
-    const ts   = new Date((sort==='taken' ? (it.tk||it.ts) : it.ts)).toLocaleString();
-    const stamp = document.createElement('div'); stamp.className='pill'; stamp.textContent = `${label}: ` + ts;
+    const stamp = document.createElement('div');
+    stamp.className = 'pill';
+    stamp.textContent = photoStamp(it);
     const cap  = document.createElement('div'); cap.className='muted'; cap.textContent = it.cap || '';
     meta.append(stamp,cap); card.append(img,meta);
     img.addEventListener('click',()=> openViewer(i));
@@ -188,8 +193,7 @@ function prev(){ if (!items.length) return; cur=(cur-1+items.length)%items.lengt
 function updateViewer(){
   const it = items[cur];
   vimg.src = it.url+'?v='+it.ts;
-  const tval = (sort==='taken' ? (it.tk||it.ts) : it.ts);
-  vcap.textContent = new Date(tval).toLocaleString() + (it.cap? (' · '+it.cap):'');
+  vcap.textContent = photoStamp(it) + (it.cap ? ' · ' + it.cap : '');
   vcount.textContent = (cur+1)+'/'+items.length;
   vimg.alt = it.name;
 }

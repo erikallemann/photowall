@@ -37,8 +37,8 @@
     </select>
     <label class="muted" for="layout">Layout</label>
     <select id="layout">
-      <option value="columns">Columns</option>
-      <option value="rows">Rows (grid)</option>
+      <option value="rows">Grid (left to right)</option>
+      <option value="columns">Columns (top to bottom)</option>
     </select>
     <label class="chk"><input type="checkbox" id="uniform"> Uniform tiles</label>
     {% if show_download %}<a class="muted" href="/download" title="Download all photos as a ZIP archive">Download ZIP</a>{% endif %}
@@ -49,7 +49,7 @@
   </div>
 </header>
 <main>
-  <div id="grid" class="container columns" aria-live="polite"></div>
+  <div id="grid" class="container rows" aria-live="polite"></div>
   <p id="status" class="muted"></p>
 </main>
 <div id="viewer" class="viewer" aria-hidden="true">
