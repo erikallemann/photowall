@@ -26,7 +26,8 @@ let sort = params.get('sort') === 'taken' ? 'taken' : 'upload';
 let order = params.get('order') === 'asc' ? 'asc' : 'desc';
 const preferredLayout = params.get('layout') || localStorage.getItem('pw_layout');
 let layout = preferredLayout === 'columns' ? 'columns' : 'rows';
-let uniform = (params.get('tiles') || localStorage.getItem('pw_uniform') || '0') === '1';
+const preferredTiles = params.get('tiles') || localStorage.getItem('pw_uniform');
+let uniform = preferredTiles ? preferredTiles === '1' : layout === 'rows';
 let dirs = [];
 
 if (!projector) {
@@ -165,18 +166,13 @@ function createCard(photo, { date, label }) {
   card.append(button);
 
   if (!projector) {
-    const meta = document.createElement('div');
-    meta.className = 'meta';
+    button.title = text(label, { date: dateFormat.format(date) });
     if (photo.cap) {
-      const caption = document.createElement('p');
+      const caption = document.createElement('div');
+      caption.className = 'meta';
       caption.textContent = photo.cap;
-      meta.append(caption);
+      card.append(caption);
     }
-    const stamp = document.createElement('time');
-    stamp.dateTime = date.toISOString();
-    stamp.textContent = text(label, { date: dateFormat.format(date) });
-    meta.append(stamp);
-    card.append(meta);
   }
   return card;
 }

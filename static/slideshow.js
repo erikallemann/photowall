@@ -194,7 +194,8 @@ pause.onclick = togglePause;
 fullscreen.hidden = !document.fullscreenEnabled;
 fullscreen.onclick = toggleFullscreen;
 document.addEventListener('fullscreenchange', () => {
-  fullscreen.textContent = text(document.fullscreenElement ? 'Exit full screen' : 'Full screen');
+  fullscreen.title = text(document.fullscreenElement ? 'Exit full screen' : 'Full screen');
+  fullscreen.setAttribute('aria-label', fullscreen.title);
   showControls();
 });
 ['pointermove', 'pointerdown', 'keydown'].forEach(action => document.addEventListener(action, showControls));

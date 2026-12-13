@@ -69,35 +69,44 @@ def test_home_wall_and_slideshow_render(client):
     assert client.get("/slideshow").status_code == 200
 
 
-@pytest.mark.parametrize(
-    ("path", "current"),
-    [
-        ("/", 0),
-        ("/wall?sort=taken&order=asc", 1),
-        ("/slideshow?interval=8", 2),
-        ("/wall?display=1", 3),
-        ("/admin", 4),
-    ],
-)
-def test_guest_views_share_navigation_order_and_current_link(client, monkeypatch, path, current):
+@pytest.mark.parametrize("path", ["/", "/wall?sort=taken&order=asc", "/admin"])
+def test_guest_navigation_groups_presentation_modes_and_organizer(client, monkeypatch, path):
     monkeypatch.setattr(photowall, "ALLOW_UPLOAD", True)
     monkeypatch.setattr(photowall, "DEFAULT_UI_LANGUAGE", "en")
     if path == "/admin":
         client.post("/admin", data={"pin": "moderator"})
     html = client.get(path).get_data(as_text=True)
-    nav = re.search(r'<nav class="view-nav"[^>]*>(.*?)</nav>', html, re.DOTALL)
-    assert nav
-    links = re.findall(r'<a class="view-link" href="([^"]+)"([^>]*)>([^<]+)</a>', nav.group(1))
-    assert [label for _, _, label in links] == ["Add photos", "Photo wall", "Slideshow", "Big screen", "Organizer"]
-    destinations = ["/", "/wall", "/slideshow", "/wall?display=1", "/admin"]
-    destinations[current] = path
-    assert [unescape(href) for href, _, _ in links] == destinations
-    assert [index for index, (_, attrs, _) in enumerate(links) if 'aria-current="page"' in attrs] == [current]
+    nav = re.search(r'<nav class="view-nav"[^>]*>(.*?)</nav>', html, re.DOTALL).group(1)
+    if path.startswith("/wall"):
+        assert 'aria-label="Add photos" href="/"' in nav
+    else:
+        assert 'href="/wall"' in nav
+    present = re.search(r'<details class="menu present">(.*?)</details>', nav, re.DOTALL).group(1)
+    assert 'href="/wall?display=1"' in present and "The latest 12 photos together" in present
+    assert 'href="/slideshow"' in present and "One photo at a time" in present
+    more = re.search(r'<details class="menu more">(.*?)</details>', nav, re.DOTALL).group(1)
+    assert 'href="/admin"' in more
+    assert "data-theme-toggle" in more and 'action="/language' in more
+    assert ('href="/admin" aria-current="page"' in more) == (path == "/admin")
 
 
-def test_closed_uploads_use_home_in_guest_navigation(client):
-    html = client.get("/").get_data(as_text=True)
-    assert 'href="/" aria-current="page">Home</a>' in html
+@pytest.mark.parametrize("path", ["/slideshow?interval=8&shuffle=1", "/wall?display=1"])
+def test_presentation_switch_preserves_current_view_and_settings(client, path):
+    html = client.get(path).get_data(as_text=True)
+    modes = re.search(r'<div class="modes"[^>]*>(.*?)</div>', html, re.DOTALL).group(1)
+    assert modes.count('aria-current="page"') == 1
+    assert f'href="{path}" aria-current="page"' in unescape(modes)
+    other = "/slideshow" if path.startswith("/wall") else "/wall?display=1"
+    assert f'href="{other}"' in modes
+    assert 'href="/wall"' in html
+    assert html.count('id="fullscreen"') == 1
+
+
+def test_closed_uploads_keep_gallery_navigation_without_upload_action(client):
+    assert 'href="/wall"' in client.get("/").get_data(as_text=True)
+    wall = client.get("/wall").get_data(as_text=True)
+    assert 'aria-label="Add photos"' not in wall
+    assert 'class="wordmark" href="/"' in wall
 
 
 @pytest.mark.parametrize(
@@ -135,7 +144,7 @@ def test_language_toggle_preserves_display_query_and_view_access(client, monkeyp
     assert switched.vary == {"Cookie", "X-View-Pin"}
     assert switched.headers["Cache-Control"] == "private, no-store"
     assert '<html lang="sv">' in switched.get_data(as_text=True)
-    assert "Fotoväggen är låst." in switched.get_data(as_text=True)
+    assert "Privat galleri" in switched.get_data(as_text=True)
     assert client.get("/list").status_code == 403
 
     client.post("/enter", data={"pin": "viewer"})
@@ -430,7 +439,7 @@ def test_viewer_access_ends_at_event_deadline(client, monkeypatch):
     ("path", "title", "css_path"),
     [
         ("/", "Upload Photos", "/static/upload_disabled.css"),
-        ("/wall", "Photo Wall", "/static/wall.css"),
+        ("/wall", "Gallery", "/static/wall.css"),
         ("/slideshow", "Slideshow", "/static/slideshow.css"),
         ("/admin", "Admin Photowall", "/static/admin.css"),
     ],
@@ -561,7 +570,7 @@ def test_locked_view_page_links_locked_css(client, monkeypatch):
 
     assert response.status_code == 200
     html = response.get_data(as_text=True)
-    assert "The wall is locked." in html
+    assert "Private gallery" in html
     assert 'href="/static/locked.css"' in html
 
 

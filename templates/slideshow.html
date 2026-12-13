@@ -10,10 +10,9 @@
 <main id="wrap">
   <img id="slide" alt="" hidden>
   <p id="empty">{{ t('Waiting for photos…') }}</p>
-  <header class="guest-bar screen-header overlay">
-    <h1>{% if event_name %}<a href="{{ url_for('root') }}">{{ event_name }}</a>{% else %}{{ t('Slideshow') }}{% endif %}</h1>
-    {% include 'appearance_controls.html' %}
-    {% include 'guest_navigation.html' %}
+  <header class="guest-bar guest-header screen-header overlay">
+    {% include 'guest_header.html' %}
+    <h1 class="visually-hidden">{{ t('Slideshow') }}</h1>
   </header>
   <footer class="screen-footer overlay">
     <div id="hud">
@@ -26,7 +25,6 @@
       <button id="previous" type="button" aria-label="{{ t('Previous photo') }}">‹</button>
       <button id="pause" class="primary" type="button">{{ t('Pause') }}</button>
       <button id="next" type="button" aria-label="{{ t('Next photo') }}">›</button>
-      <button id="fullscreen" type="button">{{ t('Full screen') }}</button>
     </div>
     <details id="hint">
       <summary>{{ t('Keyboard shortcuts') }}</summary>

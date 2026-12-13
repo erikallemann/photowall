@@ -1,32 +1,25 @@
 <!doctype html>
 <html lang="{{ ui_lang }}"{% if projector %} data-default-theme="dark"{% endif %}><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{ t('Photo Wall') }}{% if event_name %} · {{ event_name }}{% endif %}</title>
+<title>{{ t('Live grid' if projector else 'Gallery') }}{% if event_name %} · {{ event_name }}{% endif %}</title>
 <script src="{{ url_for('static', filename='theme.js') }}"></script>
 <link rel="stylesheet" href="{{ url_for('static', filename='guest.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='wall.css') }}">
 </head>
 <body{% if projector %} class="projector"{% endif %}>
 <header class="wall-header">
-  {% if not projector %}
   <div class="guest-bar guest-header">
     {% include 'guest_header.html' %}
   </div>
-  {% endif %}
-  <div class="wall-heading{% if projector %} guest-bar{% endif %}">
-    <div>
-      <h1>{% if projector and event_name %}<a href="{{ url_for('root') }}">{{ event_name }}</a>{% else %}{{ t('Photo wall') }}{% endif %}</h1>
+  <div class="wall-heading">
+    <div class="gallery-title">
+      <h1{% if projector %} class="visually-hidden"{% endif %}>{{ t('Live grid' if projector else 'Gallery') }}</h1>
       <p id="status" role="status">{{ t('Loading photos…') }}</p>
     </div>
-    {% if projector %}
-    <div class="projector-actions">
-      {% include 'appearance_controls.html' %}
-      <button id="fullscreen" class="primary" type="button">{{ t('Full screen') }}</button>
-    </div>
-    {% include 'guest_navigation.html' %}
-    {% else %}
+    {% if not projector %}
+    {% from 'icons.html' import icon %}
     <details id="displayOptions">
-      <summary class="button">{{ t('Options') }}</summary>
+      <summary class="button">{{ icon('options') }} {{ t('Options') }}</summary>
       <div class="wall-controls">
         <label for="sort">{{ t('Sort by') }}</label>
         <select id="sort">

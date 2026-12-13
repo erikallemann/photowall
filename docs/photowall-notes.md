@@ -84,9 +84,10 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
 ### Wall UI
 
 * **Layouts**: `Rutnät` (default) orders photos left to right across each row. `Kolumner` orders photos down each column.
-* **Uniform tiles** toggle: set fixed 4:3 crop using CSS `aspect-ratio` on images.
+* **Uniform tiles** uses a 4:3 preview crop. It defaults to on for rows and off for columns unless overridden by `tiles=1`, `tiles=0` or a saved setting. Open a photo to see the full frame and timestamp.
 * **Lightbox**: tap/click to open; arrow keys or swipe left/right to navigate; swipe down or Esc to close; prevents background scroll whilst open.
-* **Auto-refresh** list every 15 s (no-store fetch).
+* **Auto-refresh** checks the list every 15 s. The filesystem scan cache (default `PHOTO_SCAN_TTL=30`) can delay the appearance of new uploads.
+* **Present** groups the live grid (`/wall?display=1`, latest 12 uploads) and slideshow (`/slideshow`). Both have a switch between modes and a link back to the gallery.
 
 ### Slideshow UI
 

@@ -1,8 +1,8 @@
-main { width: min(100%, 40rem); margin-inline: auto; padding: clamp(2rem, 9vw, 5rem) 1rem; }
+main { width: min(100%, 40rem); margin-inline: auto; padding: clamp(3rem, 16vh, 12rem) 1rem; text-align: center; }
 h1 {
-  margin: .65rem 0 1.05rem;
-  font: 500 clamp(2.35rem, 8vw, 4rem)/1 var(--display-font);
-  letter-spacing: -.055em;
+  margin: 0 0 1.5rem;
+  font: 500 clamp(2.35rem, 8vw, 3.65rem)/1.08 var(--display-font);
+  letter-spacing: -.045em;
+  text-wrap: balance;
 }
-.note { border: 1px solid var(--line); border-radius: 1rem; background: var(--surface); padding: clamp(1rem, 4vw, 1.5rem); }
-.note p { margin-top: 0; overflow-wrap: anywhere; }
+.note { margin-top: 2rem; font-size: .85rem; overflow-wrap: anywhere; }
