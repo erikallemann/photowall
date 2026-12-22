@@ -34,7 +34,7 @@ def main():
     try:
         with Operator(root, dry).locked() as op:
             if verb == "create":
-                if args["guest_until"] is args["final_until"] is None:
+                if args["guest_until"] is None and args["final_until"] is None:
                     args.update(hosted.rehearsal_schedule(args["opens_at"]))
                 rows = [op.create(**args)]
             elif verb in ("list", "reconcile"):
@@ -44,8 +44,12 @@ def main():
             else:
                 rows = [op.change(verb, args["id"])]
             for row in rows:
-                print(json.dumps(dict(report(row, op.now), operation=verb, dry_run=dry,
-                                      simulated=root is not None), sort_keys=True))
+                result = dict(report(row, op.now), operation=verb, dry_run=dry,
+                              simulated=root is not None)
+                if dry and verb in ("purge", "reconcile") and "deleted_at" not in row:
+                    if op.now >= hosted._utc(row["final_until"]):
+                        result["would_remove"] = [str(p) for p in op.paths(row["id"])]
+                print(json.dumps(result, sort_keys=True))
     except (OSError, ValueError, RuntimeError, KeyError) as error:
         sys.exit(f"Operator error: {error}")
 

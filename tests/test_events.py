@@ -144,7 +144,7 @@ def test_purge_fails_closed(op, damage):
         data.chmod(0o755)
     elif damage == "keys":
         (config / "credentials.json").write_text("{}")
-    op.now = events.utc(row["final_until"])
+    op._now = events.utc(row["final_until"])
     with pytest.raises(ValueError):
         op.change("purge", ident)
     assert sentinel.read_bytes() == b"safe" and reg.exists() and config.exists() and data.exists()
@@ -157,7 +157,7 @@ def test_resume_partial_purge_with_sentinel(tmp_path, monkeypatch):
         b = create(op, "two", **hosted.rehearsal_schedule(PARAMS["opens_at"], 72))
         sentinel = op.data / b["id"] / "uploads" / "sentinel"
         sentinel.write_bytes(b"hello")
-        op.now = events.utc(a["final_until"])
+        op._now = events.utc(a["final_until"])
         unlink = events.Path.unlink
         def interrupt(path):
             unlink(path)
@@ -185,8 +185,69 @@ def test_overdue_cleanup_alert_and_sibling(op, monkeypatch, capsys):
     calls = []
     monkeypatch.setattr(op.system, "verify", lambda row: calls.append(row["id"]))
     (op.data / a["id"] / "unexpected").touch()
-    op.now = events.utc(a["final_until"]) + timedelta(seconds=3601)
+    op._now = events.utc(a["final_until"]) + timedelta(seconds=3601)
     with pytest.raises(ValueError, match="incomplete"):
         op.reconcile()
     assert "ALERT cleanup overdue " + a["id"] in capsys.readouterr().err
     assert calls == [b["id"]]
+
+
+def test_concurrent_cli_create_and_inspect(tmp_path):
+    import subprocess
+    command = [sys.executable, "-m", "deploy.events", "--root", str(tmp_path)]
+    create_args = ["create", "--reference", "booking", "--domain", "events.test",
+                   "--opens-at", "2098-01-01T10:00:00Z", "--release", "a" * 40]
+    jobs = [subprocess.Popen(command + create_args, stdout=subprocess.PIPE) for _ in range(3)]
+    reports = [json.loads(job.communicate(timeout=10)[0]) for job in jobs]
+    assert all(job.returncode == 0 for job in jobs)
+    assert reports[0] == reports[1] == reports[2]
+    ident = reports[0]["id"]
+    result = subprocess.check_output(command + ["inspect", ident])
+    assert not any(key in result for key in (b"PIN", b"SECRET", b"reference", b"rotate_from"))
+    assert not json.loads(result)["allow_upload"]
+
+
+def test_failed_readiness_and_activation_leave_sibling_routed(op, monkeypatch):
+    a, b = create(op), create(op, "two")
+    routed = []
+    monkeypatch.setattr(op.system, "proxy", lambda rows: routed.append([r["id"] for r in rows]))
+    op.change("publish", b["id"])
+    for failure in ("service", "verify"):
+        with monkeypatch.context() as patch:
+            def fail(row, action=None):
+                if row == a and action != "stop":
+                    raise RuntimeError("unavailable")
+            patch.setattr(op.system, failure, fail)
+            with pytest.raises(RuntimeError, match="unavailable"):
+                op.change("publish", a["id"])
+            assert routed[-1] == [b["id"]]
+            assert a["pending"] and not a["routed"]
+    op.reconcile()
+    assert set(routed[-1]) == {a["id"], b["id"]}
+    assert not a["pending"] and a["routed"]
+
+
+@pytest.mark.parametrize("fail_at", ["validate", "reload"])
+def test_failed_proxy_restores_previous_fragment(op, monkeypatch, tmp_path, fail_at):
+    from deploy import linux
+    a, b = create(op), create(op, "two")
+    config = tmp_path / "photowall.caddy"
+    original = linux.routes([b])
+    config.write_text(original)
+    monkeypatch.setattr(linux, "CADDY", config)
+    monkeypatch.setattr(hosted, "_operator_dir", lambda path: None)
+    monkeypatch.setattr(linux, "regular", lambda *args: None)
+    monkeypatch.setattr(linux, "atomic", lambda path, text, *args: path.write_text(text))
+    observed = []
+
+    def proxy(*args):
+        observed.append(config.read_text())
+        if fail_at in args and observed[-1] != original:
+            raise RuntimeError("failure")
+
+    monkeypatch.setattr(linux, "run", proxy)
+    with pytest.raises(RuntimeError):
+        linux.Linux().proxy([a, b])
+    assert observed[-1] == original == config.read_text()
+    assert a["hostname"] in observed[0] and b["hostname"] in observed[0]
+    assert "X-Upload-Pin" not in observed[0] and "*" not in observed[0]

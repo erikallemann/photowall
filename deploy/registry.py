@@ -58,15 +58,20 @@ def sync_dir(path):
         os.close(fd)
 
 
-def atomic(path, content, gid, mode):
-    # All writers hold the operator lock. A killed writer can leave one private
-    # staging file, never a partial live document.
+def discard_staging(path):
     tmp = path.with_name("." + path.name + ".new")
     if present(tmp):
         info = tmp.lstat()
         check(info.st_uid == os.geteuid() and stat.S_ISREG(info.st_mode) and info.st_nlink == 1,
               "Unsafe staging file")
         tmp.unlink()
+    return tmp
+
+
+def atomic(path, content, gid, mode):
+    # All writers hold the operator lock. A killed writer can leave one private
+    # staging file, never a partial live document.
+    tmp = discard_staging(path)
     with tmp.open("xb") as stream:
         os.fchmod(stream.fileno(), 0o600)
         stream.write(content.encode())
@@ -87,7 +92,7 @@ def load(path, gid, mode=0o640):
 
 def worker_entry(row):
     entry = {key: row[key] for key in FIELDS}
-    if row["closed_at"]:
+    if row["closed_at"] is not None:
         entry["guest_until"] = row["closed_at"]
     entry["state"] = "active" if row["state"] == "active" else "suspended"
     return entry
@@ -135,7 +140,7 @@ class Sandbox:
 
 class Operator:
     def __init__(self, root=None, dry=False, now=None):
-        self.now = now or datetime.now(timezone.utc)
+        self._now = now
         self.dry = dry
         self.local = root is not None
         self.root = Path(root).absolute() if self.local else Path("/")
@@ -151,7 +156,12 @@ class Operator:
             self.system = Sandbox()
         else:
             check(self.owner == self.group == 0, "Run as root or use --root for simulation")
-            raise ValueError("Use --root for simulation")
+            from deploy.linux import Linux
+            self.system = Linux()
+
+    @property
+    def now(self):
+        return self._now or datetime.now(timezone.utc)
 
     @contextmanager
     def locked(self):
@@ -179,6 +189,8 @@ class Operator:
             if self.journal.exists():
                 for path in sorted(self.journal.iterdir()):
                     if re.fullmatch(rf"\.{ID}\.json\.new", path.name):
+                        if not self.dry:
+                            discard_staging(self.journal / path.name[1:-4])
                         continue
                     check(re.fullmatch(rf"{ID}\.json", path.name), "Unexpected operator file")
                     row = load(path, self.group, 0o600)
@@ -256,14 +268,11 @@ class Operator:
                                          *((data / f, uid, gid, 0o700) for f in hosted.SUBDIRS)]:
             if not present(path):
                 path.mkdir(mode=0o700)
-            if path.lstat().st_uid == self.owner and not self.local:
-                check(stat.S_ISDIR(path.lstat().st_mode) and (path == config or not any(path.iterdir())),
-                      "Unexpected staged storage")
+            info = path.lstat()
+            if (stat.S_ISDIR(info.st_mode) and info.st_uid == self.owner
+                    and info.st_gid == self.group and not any(path.iterdir())):
                 path.chmod(mode)
                 os.chown(path, owner, group)
-            elif self.local and path == config:
-                check(stat.S_ISDIR(path.lstat().st_mode), "Unsafe configuration directory")
-                path.chmod(mode)
             directory(path, owner, group, mode)
             sync_dir(path.parent)
         keys = config / "credentials.json"
@@ -315,6 +324,8 @@ class Operator:
         _, credentials = self.inspect_files(row)
         changes = {}
         if verb == "publish":
+            check(sum(r["state"] == "active" and r is not row for r in self.live()) < 2,
+                  "Two services already reserved")
             changes["state"] = "active"
         elif verb == "suspend":
             changes["state"] = "suspended"
@@ -347,12 +358,16 @@ class Operator:
         self.system.account(row, "check")
         active = row["state"] == "active"
         if active:
-            self.system.service(row, "restart" if row["pending"] else "start")
             try:
+                self.system.service(row, "restart" if row["pending"] else "start")
                 self.routes(row, True)
                 self.system.verify(row)
             except Exception:
-                self.routes()
+                if not row["routed"]:
+                    try:
+                        self.routes()
+                    finally:
+                        self.system.service(row, "stop")
                 raise
         elif row["pending"] or row["state"] == "suspended":
             self.system.service(row, "stop")
@@ -407,6 +422,10 @@ class Operator:
 
     def purge(self, row):
         partial = row["state"] == "deleting"
+        if self.now > utc(row["final_until"]) + timedelta(hours=1):
+            print("ALERT cleanup overdue", row["id"], file=sys.stderr)
+        if self.dry:
+            self.system.service(row, "inspect")
         if not self.dry:
             if row["state"] == "creating":
                 self.prepare(row)
@@ -445,9 +464,7 @@ class Operator:
                 elif not self.dry:
                     self.apply(row)
             except (OSError, ValueError, RuntimeError) as error:
-                overdue = self.now > utc(row["final_until"]) + timedelta(hours=1)
-                print("ALERT cleanup overdue" if overdue else "Retry required",
-                      row["id"], error, file=sys.stderr)
+                print("Retry required", row["id"], error, file=sys.stderr)
                 failed.append(row["id"])
         check(not failed, "Reconciliation incomplete")
 
