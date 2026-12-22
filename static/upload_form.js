@@ -1,39 +1,60 @@
 const form = document.getElementById('uploadForm');
 const fileInput = document.getElementById('file');
 const captionInput = document.getElementById('caption');
+const pinField = document.getElementById('uploadPinField');
 const pinInput = document.getElementById('pin');
 const submit = document.getElementById('uploadSubmit');
 const statusEl = document.getElementById('status');
+const selectionIssues = document.getElementById('selectionIssues');
 const issues = document.getElementById('uploadIssues');
-const fields = [fileInput, captionInput, pinInput, submit];
+const fields = [fileInput, captionInput, pinInput];
+const uploadTypes = JSON.parse(fileInput.dataset.uploadTypes);
+const maxBytes = Number(fileInput.dataset.maxBytes);
 
 let uploading = false;
-let retryFiles = [];
+let pendingFiles = [];
+let uploadCsrf = form.dataset.uploadCsrf;
 
 function setStatus(message, kind = '') {
   statusEl.textContent = message;
   statusEl.className = kind;
 }
 
-function showIssue(message, file) {
+function showIssue(list, message, file) {
   const issue = document.createElement('li');
   issue.textContent = file ? file.name + ' – ' + message : message;
-  issues.append(issue);
-  issues.hidden = false;
+  list.append(issue);
+  list.hidden = false;
 }
 
-function clearIssues() {
-  issues.replaceChildren();
-  issues.hidden = true;
+function clearIssues(list) {
+  list.replaceChildren();
+  list.hidden = true;
 }
 
-function setSubmitLabel() {
-  submit.textContent = text(retryFiles.length ? 'Retry remaining photos' : 'Upload photos');
+function setSubmitLabel(retrying) {
+  submit.textContent = text(retrying ? 'Retry remaining photos' : 'Upload photos');
 }
 
 function setUploading(active) {
   uploading = active;
   for (const field of fields) field.disabled = active;
+  submit.disabled = active || !pendingFiles.length;
+}
+
+function selectionIssue(file) {
+  const dot = file.name.lastIndexOf('.');
+  const extension = dot > 0 && /[^.]/.test(file.name.slice(0, dot)) ? file.name.slice(dot).toLowerCase() : '';
+  if (extension === '.dng') return text('Export this RAW/DNG photo as JPEG before uploading.');
+  const allowedTypes = uploadTypes[extension];
+  const mime = file.type.split(';', 1)[0].trim();
+  if (!allowedTypes || (mime && mime !== 'application/octet-stream' && !allowedTypes.includes(mime))) {
+    return text('Choose a JPG, PNG, GIF or WebP photo.');
+  }
+  if (file.size > maxBytes) {
+    return text('Choose a smaller copy of this photo (up to {limit} MB).', { limit: maxBytes / (1024 * 1024) });
+  }
+  return '';
 }
 
 async function uploadPhoto(file, caption, headers) {
@@ -41,8 +62,7 @@ async function uploadPhoto(file, caption, headers) {
   data.append('file', file);
   if (caption) data.append('caption', caption);
   try {
-    const response = await fetch('/upload', { method: 'POST', body: data, headers });
-    return response.status;
+    return await fetch('/upload', { method: 'POST', body: data, headers });
   } catch {
     return null;
   }
@@ -59,16 +79,23 @@ function uploadIssue(status) {
 }
 
 fileInput.addEventListener('change', () => {
-  retryFiles = [];
-  setSubmitLabel();
   setStatus('');
-  clearIssues();
+  clearIssues(selectionIssues);
+  clearIssues(issues);
+  pendingFiles = [];
+  for (const file of fileInput.files) {
+    const message = selectionIssue(file);
+    if (message) showIssue(selectionIssues, message, file);
+    else pendingFiles.push(file);
+  }
+  setSubmitLabel(false);
+  submit.disabled = !pendingFiles.length;
 });
 
 form.addEventListener('submit', async event => {
   event.preventDefault();
   if (uploading) return;
-  const files = retryFiles.length ? retryFiles : Array.from(fileInput.files);
+  const files = pendingFiles;
   if (!files.length) {
     setStatus(text('Select photos first.'), 'error');
     return;
@@ -76,26 +103,41 @@ form.addEventListener('submit', async event => {
 
   const caption = captionInput.value.trim();
   const pin = pinInput.value.trim();
-  const headers = pin ? { 'X-Upload-Pin': pin } : {};
   const total = files.length;
   let uploaded = 0;
-  retryFiles = [];
-  clearIssues();
+  pendingFiles = [];
+  clearIssues(issues);
   setUploading(true);
   try {
     for (const [index, file] of files.entries()) {
       setStatus(total === 1 ? text('Uploading...')
         : text('Uploading {current} of {total}…', { current: index + 1, total }));
-      const status = await uploadPhoto(file, caption, headers);
+      const headers = {};
+      if (uploadCsrf) headers['X-Upload-CSRF-Token'] = uploadCsrf;
+      else if (pin) headers['X-Upload-Pin'] = pin;
+      const response = await uploadPhoto(file, caption, headers);
+      const status = response?.status ?? null;
       if (status === 201) {
         uploaded++;
+        const token = response.headers.get('X-Upload-CSRF-Token');
+        if (token) {
+          uploadCsrf = token;
+          pinInput.value = '';
+          pinField.hidden = true;
+        }
       } else if (status === 403) {
-        showIssue(text('Incorrect PIN or uploads disabled.'));
-        retryFiles.push(...files.slice(index));
+        if (uploadCsrf) {
+          uploadCsrf = '';
+          pinField.hidden = false;
+          showIssue(issues, text('Enter the upload PIN again to continue.'));
+        } else {
+          showIssue(issues, text('Incorrect PIN or uploads disabled.'));
+        }
+        pendingFiles.push(...files.slice(index));
         break;
       } else {
-        showIssue(uploadIssue(status), file);
-        if (status === 429) retryFiles.push(file);
+        showIssue(issues, uploadIssue(status), file);
+        if (status === 429) pendingFiles.push(file);
       }
     }
 
@@ -103,11 +145,11 @@ form.addEventListener('submit', async event => {
       form.reset();
       setStatus(total === 1 ? text('Upload successful!') : text('Uploaded {count} photos.', { count: uploaded }), 'ok');
     } else {
-      if (!retryFiles.length) fileInput.value = '';
+      if (!pendingFiles.length) fileInput.value = '';
       const message = total === 1 ? 'Uploaded {uploaded} of {total} photo.' : 'Uploaded {uploaded} of {total} photos.';
       setStatus(text(message, { uploaded, total }), 'error');
     }
-    setSubmitLabel();
+    setSubmitLabel(pendingFiles.length > 0);
   } finally {
     setUploading(false);
   }
