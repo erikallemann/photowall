@@ -32,7 +32,7 @@
     <div id="status" role="status"></div>
     <ul id="uploadIssues" class="upload-issues" hidden></ul>
   </form>
-  <a class="archive muted" href="/download">{{ t('Download ZIP') }}</a>
+  {% if show_download %}<a class="archive muted" href="/download">{{ t('Download ZIP') }}</a>{% endif %}
 </main>
 {% include 'ui_scripts.html' %}
 <script src="{{ url_for('static', filename='upload_form.js') }}"></script>

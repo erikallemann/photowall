@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 import zlib
-from html import unescape
+from html import escape, unescape
 from html.parser import HTMLParser
 from http.client import HTTPConnection
 from pathlib import Path
@@ -641,6 +641,25 @@ def test_uploads_are_disabled_by_default(client):
     _assert_no_upload(client)
 
 
+def test_public_upload_page_keeps_gallery_locked(upload_client, monkeypatch):
+    monkeypatch.setattr(photowall, "VIEW_PIN", "viewer")
+    monkeypatch.setattr(photowall, "PUBLIC_UPLOAD_PAGE", False)
+    assert 'id="uploadForm"' not in upload_client.get("/").get_data(as_text=True)
+
+    monkeypatch.setattr(photowall, "PUBLIC_UPLOAD_PAGE", True)
+    assert 'id="uploadForm"' in upload_client.get("/").get_data(as_text=True)
+    assert 'href="/download"' not in upload_client.get("/").text
+    assert upload_client.get("/download").status_code == 403
+    monkeypatch.setattr(photowall, "UPLOAD_PIN", "uploader")
+    assert _upload_photo(upload_client, _small_jpeg_bytes()).status_code == 403
+    headers = {"X-Upload-Pin": "uploader"}
+    assert _upload_photo(upload_client, _small_jpeg_bytes(), headers=headers).status_code == 201
+    assert upload_client.get("/list").status_code == 403
+
+    monkeypatch.setattr(photowall, "ALLOW_UPLOAD", False)
+    assert 'id="uploadForm"' not in upload_client.get("/").get_data(as_text=True)
+
+
 @pytest.mark.parametrize("external_library", [False, True])
 def test_uploads_require_a_writable_local_library(upload_client, monkeypatch, tmp_path, external_library):
     if external_library:
@@ -1031,12 +1050,50 @@ def test_download_returns_zip_for_default_uploads_folder(client):
         assert zf.read("1700000000000-abcdef-party.jpg") == _small_jpeg_bytes()
 
 
+@pytest.mark.parametrize("caption", ["  Räksmörgås_你好 👩🏽‍🤝‍👩🏼 & <3  ", "😀" * 41, "Här... 📷"])
+def test_upload_preserves_unicode_caption_in_list_and_zip(upload_client, monkeypatch, caption):
+    photo = _small_jpeg_bytes()
+    expected = caption.strip()[:40]
+    monkeypatch.setattr(photowall, "ADMIN_PIN", "moderator")
+    admin_headers = {"X-Admin-Pin": "moderator"}
+    assert _upload_photo(upload_client, photo, caption=caption).status_code == 201
+
+    monkeypatch.setattr(photowall, "_metadb", {})
+    item, = upload_client.get("/list?sort=taken").get_json()["items"]
+    assert item["cap"] == expected
+    assert upload_client.get(item["url"]).data == photo
+
+    response = upload_client.get("/download", headers=admin_headers)
+    with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+        assert set(archive.namelist()) == {item["name"], "index.html"}
+        assert archive.read(item["name"]) == photo
+        assert f"<figcaption>{escape(expected)}</figcaption>" in archive.read("index.html").decode("utf-8")
+
+    assert upload_client.post("/delete", json={"name": item["name"]}, headers=admin_headers).status_code == 204
+    assert not list((photowall.DATA_DIR / "captions").iterdir())
+
+
+def test_upload_removes_caption_if_photo_publication_fails(upload_client, monkeypatch):
+    caption_dir = photowall.DATA_DIR / "captions"
+
+    def fail_publish(path, target):
+        assert len(list(caption_dir.iterdir())) == 1
+        raise OSError("Could not publish test photo")
+
+    monkeypatch.setattr(Path, "replace", fail_publish)
+    with pytest.raises(OSError, match="Could not publish test photo"):
+        _upload_photo(upload_client, _small_jpeg_bytes(), caption="Räksmörgås 📷")
+    assert not list(caption_dir.iterdir())
+    assert not list(photowall.UPLOAD_DIR.iterdir())
+
+
 def test_download_gallery_has_local_links_and_escaped_captions(client):
     names = [
         '1700000000000-abcdef-party__Hello_&_"friends".jpg',
         'special #?% café.png',
         'photo__<img_src=x_onerror=alert(1)>.gif',
         'javascript:photo.webp',
+        "a" * 243 + "__legacy.jpg",
     ]
     for name in names:
         _seed_image(name)
@@ -1122,3 +1179,31 @@ def test_standalone_admin_scripts(client, monkeypatch):
         assert client.post(path, headers={"X-View-Pin": "viewer"}, json=payload).status_code == 403
         response = client.post(path, headers={"X-Admin-Pin": "organizer"}, json=payload)
         assert response.status_code == expected
+
+
+def test_library_folders_remain_read_only_and_use_filename_captions(client, tmp_path, monkeypatch):
+    root = tmp_path / "library"
+    album = root / "Album A"
+    album.mkdir(parents=True)
+    name = "test__Old_caption.jpg"
+    (album / name).write_bytes(_small_jpeg_bytes())
+    (root / "second.jpg").write_bytes(_small_jpeg_bytes())
+    (tmp_path / "captions").mkdir()
+    (tmp_path / "captions" / name).write_text("different upload", encoding="utf-8")
+    monkeypatch.setattr(photowall, "PHOTO_DIR", root)
+    monkeypatch.setattr(photowall, "PHOTO_RECURSIVE", True)
+    monkeypatch.setattr(photowall, "PHOTO_READONLY", True)
+    monkeypatch.setattr(photowall, "ALLOW_UPLOAD", True)
+
+    assert client.get("/dirs").json["dirs"] == ["Album A"]
+    assert len(client.get("/list").json["items"]) == 2
+    listing = client.get("/list?dirs=Album%20A&sort=taken").json
+    assert listing["readonly"]
+    item, = listing["items"]
+    assert item["cap"] == "Old caption"
+    assert client.get(item["url"] + "?size=tile").data == _small_jpeg_bytes()
+    assert 'id="uploadForm"' not in client.get("/").text
+    assert 'href="/download"' not in client.get("/wall").text
+    assert client.get("/download", headers=ADMIN_HEADERS).status_code == 409
+    assert client.post("/delete", json={"name": "second.jpg"}, headers=ADMIN_HEADERS).status_code == 409
+    assert (root / "second.jpg").exists()

@@ -37,10 +37,11 @@ where the browser supports it. Use Left/Right to browse, Space while the photo
 is focused to play/pause, and Escape to close the viewer (leave full screen first
 if necessary).
 
-Original image files and filenames are preserved. Captions still come from the
-existing filename convention; this feature does not write EXIF/IPTC/XMP metadata
-or change the upload caption's 40-character limit. The exported gallery needs no
-PIN to open, so share the ZIP only with its intended recipients.
+The ZIP preserves image files and filenames. Its gallery shows captions with
+their original Unicode text where available and reads older captions from the
+filenames. Keep `captions/` alongside `uploads/` when backing up the app's data
+directory. The exported gallery opens without a PIN, so share the ZIP only with
+its intended recipients.
 
 ## Configuration
 
@@ -52,8 +53,9 @@ Environment variables read at startup:
 - `SECRET_KEY` – use an independent random signing secret shared by all workers. A single-process preview can use the generated process-local key.
 - `PHOTOWALL_SECURE_COOKIES` – set to `1` for an HTTPS deployment to send the session cookie with the `Secure` flag.
 - `EVENT_EXPIRES_AT` – optional viewer cutoff for a PIN-protected event, for example `2026-12-01T20:00:00Z`. Requires `VIEW_PIN` and a separate, securely generated `SECRET_KEY`. At that time, viewer pages, PIN entry, lists, photos and ZIP export return HTTP 410. File deletion is a separate operation.
+- `PHOTOWALL_PUBLIC_UPLOAD_PAGE=1` – lets guests open the home page without the viewer PIN while uploads are enabled. Gallery access still requires the viewer PIN, and uploads still require `UPLOAD_PIN` if configured.
 - `ALLOW_UPLOAD` – set to `1/true/on` to enable uploads; otherwise `/upload` returns HTTP 403.
-- `PHOTOWALL_DATA_DIR` – writable directory for uploads, the metadata index and temporary ZIP exports. Defaults to the application directory. Relative paths resolve from the application directory. The container uses `/data`.
+- `PHOTOWALL_DATA_DIR` – writable directory for uploads, captions, the metadata index and temporary ZIP exports. Defaults to the application directory. Relative paths resolve from the application directory. The container uses `/data`.
 - `PHOTOWALL_LANGUAGE` – default UI language (`en` or `sv`, defaults to `en`). Guests can switch with **Svenska** or **English**. ZIP galleries use the language selected when downloaded.
 - `PHOTO_ROOT` – optional folder to *browse* instead of `uploads/` (supports absolute paths like `/mnt/n/erik/dropbox/storage/pics/`). When set, the app defaults to recursive scanning and becomes read-only by default.
 - `PHOTO_RECURSIVE` – set to `1/true/on` to scan `PHOTO_ROOT` recursively (default: `1` when `PHOTO_ROOT` is set, else `0`).
