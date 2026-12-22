@@ -1,6 +1,7 @@
 *
 !Dockerfile
 !photowall.py
+!hosted.py
 !static/
 !static/**
 !templates/

@@ -13,7 +13,8 @@ Env:
   ALLOW_UPLOAD=1 to re-enable uploads later if desired.
 """
 
-import hmac, os, re, json, time, secrets, struct, tempfile, zipfile
+import hmac, os, re, json, shutil, time, secrets, struct, tempfile, zipfile
+from contextlib import nullcontext
 from datetime import datetime
 from functools import cache, lru_cache
 from io import BytesIO
@@ -28,9 +29,21 @@ from werkzeug.security import safe_join
 
 # ---------- Paths & config ----------
 BASE = Path(__file__).resolve().parent
-DATA_DIR = (BASE / os.environ.get("PHOTOWALL_DATA_DIR", "").strip()).resolve()
+MODE = os.environ.get("PHOTOWALL_MODE", "standalone")
+STORE = None
+if MODE == "hosted":
+    import hosted
+
+    EVENT, credentials = hosted.load_event(os.environ, BASE)
+    DATA_DIR = EVENT.data_dir
+    STORE = hosted.EventStore(EVENT)
+elif MODE == "standalone" and "PHOTOWALL_EVENT_ID" not in os.environ:
+    DATA_DIR = (BASE / os.environ.get("PHOTOWALL_DATA_DIR", "").strip()).resolve()
+else:
+    raise ValueError("Invalid Photowall mode or event settings")
 UPLOAD_DIR = DATA_DIR / "uploads"
-UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+if not STORE:
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 PHOTO_ROOT = os.environ.get("PHOTO_ROOT", "").strip()
 PHOTO_DIR = (Path(PHOTO_ROOT).expanduser() if PHOTO_ROOT else UPLOAD_DIR)
@@ -57,7 +70,7 @@ try:
     PHOTO_SCAN_TTL = int(os.environ.get("PHOTO_SCAN_TTL", "30").strip() or "30")
 except Exception:
     PHOTO_SCAN_TTL = 30
-PHOTO_SCAN_TTL = max(0, min(PHOTO_SCAN_TTL, 3600))
+PHOTO_SCAN_TTL = 0 if STORE else max(0, min(PHOTO_SCAN_TTL, 3600))
 
 MAX_BYTES = 10 * 1024 * 1024
 MAX_UPLOAD_REQUEST_BYTES = MAX_BYTES + 64 * 1024
@@ -77,11 +90,14 @@ ALLOWED = set(UPLOAD_FORMATS)
 UPLOAD_TEMP_PREFIX = ".photowall-upload-"
 UPLOAD_TEMP_SUFFIX = ".tmp"
 
-# Optional pins from env
-UPLOAD_PIN = os.environ.get("UPLOAD_PIN", "").strip()
-ADMIN_PIN  = os.environ.get("ADMIN_PIN", "").strip()
-VIEW_PIN   = os.environ.get("VIEW_PIN", "").strip()
-SECRET_KEY = os.environ.get("SECRET_KEY", "").strip()
+if STORE:
+    VIEW_PIN, UPLOAD_PIN, ADMIN_PIN = credentials.view, credentials.upload, credentials.admin
+    SECRET_KEY = credentials.signing_key
+else:
+    UPLOAD_PIN = os.environ.get("UPLOAD_PIN", "").strip()
+    ADMIN_PIN = os.environ.get("ADMIN_PIN", "").strip()
+    VIEW_PIN = os.environ.get("VIEW_PIN", "").strip()
+    SECRET_KEY = os.environ.get("SECRET_KEY", "").strip()
 event_deadline = os.environ.get("EVENT_EXPIRES_AT", "").strip()
 EVENT_EXPIRES_AT = None
 if event_deadline:
@@ -103,20 +119,46 @@ PUBLIC_UPLOAD_PAGE = os.environ.get("PHOTOWALL_PUBLIC_UPLOAD_PAGE", "0").strip()
 
 # Simple metadata cache so we don't parse EXIF on every request
 METADB_PATH = DATA_DIR / "metadata_index.json"
-try:
-    _metadb = json.loads(METADB_PATH.read_text("utf-8")) if METADB_PATH.exists() else {}
-except Exception:
-    _metadb = {}
+if STORE:
+    try:
+        with STORE.open("", METADB_PATH.name) as index:
+            _metadb = json.load(index)
+        if not isinstance(_metadb, dict):
+            raise ValueError("Invalid hosted metadata index")
+    except FileNotFoundError:
+        _metadb = {}
+else:
+    try:
+        _metadb = json.loads(METADB_PATH.read_text("utf-8")) if METADB_PATH.exists() else {}
+    except Exception:
+        _metadb = {}
 
 app = Flask(__name__, static_folder=str(BASE / "static"))
 app.secret_key = (
-    SECRET_KEY if SECRET_KEY and SECRET_KEY not in {VIEW_PIN, UPLOAD_PIN, ADMIN_PIN}
+    SECRET_KEY if STORE or (SECRET_KEY and SECRET_KEY not in {VIEW_PIN, UPLOAD_PIN, ADMIN_PIN})
     else secrets.token_hex(32)
 )
 app.config.update(
     SESSION_COOKIE_SAMESITE="Lax",
-    SESSION_COOKIE_SECURE=os.environ.get("PHOTOWALL_SECURE_COOKIES", "").strip() == "1",
+    SESSION_COOKIE_SECURE=bool(STORE) or os.environ.get("PHOTOWALL_SECURE_COOKIES", "").strip() == "1",
 )
+if STORE:
+    class HostedRequest(app.request_class):
+        def _get_file_stream(self, *args, **kwargs):
+            return STORE.temporary("tmp")
+
+    app.request_class = HostedRequest
+
+    @app.errorhandler(hosted.UnsafeStorage)
+    @app.errorhandler(OSError)
+    def storage_error(error):
+        return ("Event storage unavailable", 503, {"Cache-Control": "no-store"})
+
+    @app.before_request
+    def check_storage():
+        STORE.check_layout()
+
+
 ADMIN_SESSION_SECONDS = 12 * 60 * 60
 UI_LANGUAGES = {"en", "sv"}
 UI_LANGUAGE_COOKIE = "pw_language"
@@ -226,8 +268,8 @@ def _check_png_chunks(source, expected_animation_frames: int) -> None:
         raise BadRequest("PNG animation frame count does not match its header")
 
 
-def _validate_upload_image(path: Path, expected_format: str) -> None:
-    with path.open("rb") as source:
+def _validate_upload_image(path, expected_format: str) -> None:
+    with (path.open("rb") if isinstance(path, Path) else nullcontext(path)) as source:
         try:
             gif_frames = _gif_frame_count(source) if expected_format == "GIF" else None
             with Image.open(source, formats=[expected_format]) as image:
@@ -268,10 +310,18 @@ def _validate_upload_image(path: Path, expected_format: str) -> None:
             raise BadRequest("Invalid image or mismatched file extension") from exc
 
 
+def _now() -> float:
+    return time.time()
+
+
 def _now_ms() -> int:
-    return int(time.time() * 1000)
+    return int(_now() * 1000)
 
 def _save_metadb():
+    if STORE:
+        with STORE.open("", METADB_PATH.name, "wb") as index:
+            index.write(json.dumps(_metadb, ensure_ascii=False).encode())
+        return
     try:
         METADB_PATH.write_text(json.dumps(_metadb, ensure_ascii=False), "utf-8")
     except Exception:
@@ -282,6 +332,12 @@ def _caption_path(name: str) -> Path:
 
 
 def _photo_caption(path: Path) -> str:
+    if STORE:
+        try:
+            with STORE.open("captions", path.name) as caption:
+                return caption.read().decode()
+        except FileNotFoundError:
+            return ""
     legacy_caption = path.stem.partition("__")[2]
     if legacy_caption and path.parent.resolve() == UPLOAD_DIR.resolve():
         try:
@@ -329,13 +385,19 @@ def _parse_exif_date_to_epoch_ms(s: str) -> Optional[int]:
             pass
     return None
 
+def _image_source(path):
+    if STORE:
+        return STORE.open("uploads", Path(path).name)
+    return nullcontext(path)
+
+
 def _exif_taken_ms(path: Path) -> Optional[int]:
     try:
         from PIL import Image, ExifTags
     except Exception:
         return None
     try:
-        with Image.open(path) as im:
+        with _image_source(path) as file, Image.open(file) as im:
             # EXIF
             tags = {}
             try:
@@ -405,6 +467,8 @@ def _get_taken_ms_cached(key: str, p: Path) -> tuple[Optional[int], bool]:
 _scan_cache: dict[tuple[str, bool, bool], dict] = {}
 
 def _clean_rel_dir(s: str) -> str:
+    if STORE and s:
+        abort(400)
     s = (s or "").strip().replace("\\", "/")
     if not s:
         return ""
@@ -422,12 +486,15 @@ def _iter_photo_files(rel_dir: str = "") -> list[tuple[str, Path]]:
     """Return [(rel_key, full_path)] for allowed image files under PHOTO_DIR (optionally scoped to rel_dir)."""
     items: list[tuple[str, Path]] = []
     rel_dir = _clean_rel_dir(rel_dir)
+    if STORE:
+        return [(name, UPLOAD_DIR / name) for name in STORE.names("uploads")
+                if Path(name).suffix.lower() in ALLOWED]
     root = (PHOTO_DIR / rel_dir) if rel_dir else PHOTO_DIR
     if not root.exists() or not root.is_dir():
         return items
 
     cache_key = (rel_dir, bool(PHOTO_RECURSIVE), bool(PHOTO_SKIP_HIDDEN))
-    now = time.time()
+    now = _now()
     cached = _scan_cache.get(cache_key)
     if cached and PHOTO_SCAN_TTL > 0 and (now - float(cached.get("at", 0))) <= PHOTO_SCAN_TTL:
         return list(cached.get("items") or [])
@@ -477,6 +544,8 @@ def _iter_photo_files(rel_dir: str = "") -> list[tuple[str, Path]]:
 
 def _list_subdirs(rel_base: str = "") -> list[str]:
     rel_base = _clean_rel_dir(rel_base)
+    if STORE:
+        return []
     base = (PHOTO_DIR / rel_base) if rel_base else PHOTO_DIR
     if not base.exists() or not base.is_dir():
         return []
@@ -506,7 +575,7 @@ def enforce_event_expiry():
     if (
         EVENT_EXPIRES_AT is not None
         and request.endpoint in _EXPIRING_ENDPOINTS
-        and time.time() >= EVENT_EXPIRES_AT
+        and _now() >= EVENT_EXPIRES_AT
     ):
         message = "Event has expired."
         if request.endpoint in {"root", "wall", "slideshow", "admin", "enter_pin"}:
@@ -551,7 +620,7 @@ def _admin_proof() -> str:
 def _has_admin_session() -> bool:
     return (
         bool(ADMIN_PIN)
-        and time.time() < session.get("admin_until", 0)
+        and _now() < session.get("admin_until", 0)
         and hmac.compare_digest(session.get("admin_proof", ""), _admin_proof())
     )
 
@@ -643,7 +712,7 @@ def root():
         html = render_template(
             "upload_form.html",
             upload_accept=UPLOAD_ACCEPT,
-            show_download=can_view,
+            show_download=can_view and not STORE,
             upload_types={ext: UPLOAD_MIME_TYPES[fmt] for ext, fmt in UPLOAD_FORMATS.items()},
             max_upload_bytes=MAX_BYTES,
             upload_pin_required=bool(UPLOAD_PIN),
@@ -659,8 +728,8 @@ def root():
             note += f" · {_ui_text('ZIP download is for uploads/ only')}"
         html = render_template(
             "upload_disabled.html",
-            source_note=note,
-            show_download=(PHOTO_DIR.resolve() == UPLOAD_DIR.resolve()),
+            source_note="" if STORE else note,
+            show_download=not STORE and PHOTO_DIR.resolve() == UPLOAD_DIR.resolve(),
         )
     return Response(html, mimetype="text/html")
 
@@ -670,7 +739,7 @@ def wall():
         return Response(render_template("locked.html"), mimetype="text/html")
     html = render_template(
         "wall.html",
-        show_download=(PHOTO_DIR.resolve() == UPLOAD_DIR.resolve()),
+        show_download=not STORE and PHOTO_DIR.resolve() == UPLOAD_DIR.resolve(),
         projector=request.args.get("display") == "1",
     )
     return Response(html, mimetype="text/html")
@@ -689,7 +758,7 @@ def admin():
         if not _admin_pin_matches(request.form.get("pin", "").strip()):
             return render_template("admin_locked.html", admin_enabled=True, invalid_pin=True), 403
         session["admin_proof"] = _admin_proof()
-        session["admin_until"] = int(time.time()) + ADMIN_SESSION_SECONDS
+        session["admin_until"] = int(_now()) + ADMIN_SESSION_SECONDS
         session["admin_csrf"] = secrets.token_urlsafe(32)
         return redirect("/admin", code=303)
     if not _has_admin_session():
@@ -724,7 +793,7 @@ def list_dirs():
         limit = 300
     limit = max(1, min(limit, 5000))
     dirs = _list_subdirs(base)[:limit]
-    resp = jsonify({"base": base, "dirs": dirs, "photo_root": str(PHOTO_DIR), "readonly": bool(PHOTO_READONLY), "recursive": bool(PHOTO_RECURSIVE)})
+    resp = jsonify({"base": base, "dirs": dirs, "photo_root": "" if STORE else str(PHOTO_DIR), "readonly": bool(PHOTO_READONLY), "recursive": bool(PHOTO_RECURSIVE)})
     resp.headers["Cache-Control"] = "no-store"
     return resp
 
@@ -780,10 +849,13 @@ def list_files():
             if rel in seen:
                 continue
             seen.add(rel)
-            try:
-                st = p.stat()
-            except Exception:
-                continue
+            if STORE:
+                st = STORE.info("uploads", rel)
+            else:
+                try:
+                    st = p.stat()
+                except Exception:
+                    continue
             base_name = Path(rel).name
             try:
                 ts_upload = int(base_name.split("-")[0])
@@ -810,9 +882,45 @@ def list_files():
     items = items[:limit]
     if dirty:
         _save_metadb()
-    resp = jsonify({"items": items, "readonly": bool(PHOTO_READONLY), "photo_root": str(PHOTO_DIR), "recursive": bool(PHOTO_RECURSIVE), "dir": rel_dir, "dirs": [d for d in rel_dirs if d]})
+    resp = jsonify({"items": items, "readonly": bool(PHOTO_READONLY), "photo_root": "" if STORE else str(PHOTO_DIR), "recursive": bool(PHOTO_RECURSIVE), "dir": rel_dir, "dirs": [d for d in rel_dirs if d]})
     resp.headers["Cache-Control"] = "no-store"
     return resp
+
+def _save_standalone_upload(photo, stem, ext, caption, expected_format):
+    stem = _slug_re.sub("_", stem)[:60] or "upload"
+    if caption:
+        stem = f"{stem}__{_slug_re.sub('_', caption)}"
+    name = f"{_now_ms()}-{secrets.token_hex(8)}-{stem}{ext}"
+    outp = UPLOAD_DIR / name
+    staged = tempfile.NamedTemporaryFile(
+        dir=UPLOAD_DIR, prefix=UPLOAD_TEMP_PREFIX, suffix=UPLOAD_TEMP_SUFFIX, delete=False
+    )
+    staged_path = Path(staged.name)
+    caption_path = None
+    try:
+        with staged:
+            photo.save(staged)
+        _validate_upload_image(staged_path, expected_format)
+        if caption:
+            saved_caption = _caption_path(name)
+            saved_caption.parent.mkdir(mode=0o700, exist_ok=True)
+            caption_path = saved_caption
+            caption_path.write_text(caption, encoding="utf-8")
+        # A photo becomes visible only after its caption is saved.
+        staged_path.replace(outp)
+    except OSError:
+        if caption_path is not None:
+            caption_path.unlink(missing_ok=True)
+        raise
+    finally:
+        staged_path.unlink(missing_ok=True)
+    try:
+        taken = _exif_taken_ms(outp)
+        _metadb[name] = {"taken_ms": taken}
+        _save_metadb()
+    except Exception:
+        pass
+
 
 @app.post("/upload")
 def upload():
@@ -851,40 +959,16 @@ def upload():
         return ("Unsupported image extension", 400)
     if photo.mimetype not in ("", "application/octet-stream", *UPLOAD_MIME_TYPES[expected_format]):
         return ("Image content type does not match its filename", 400)
-    stem = _slug_re.sub("_", stem)[:60] or "upload"
     caption = (request.form.get("caption") or "").strip()[:40]
-    if caption:
-        stem = f"{stem}__{_slug_re.sub('_', caption)}"
-    name = f"{_now_ms()}-{secrets.token_hex(8)}-{stem}{ext}"
-    outp = UPLOAD_DIR / name
-    staged = tempfile.NamedTemporaryFile(
-        dir=UPLOAD_DIR, prefix=UPLOAD_TEMP_PREFIX, suffix=UPLOAD_TEMP_SUFFIX, delete=False
-    )
-    staged_path = Path(staged.name)
-    caption_path = None
-    try:
-        with staged:
-            photo.save(staged)
-        _validate_upload_image(staged_path, expected_format)
-        if caption:
-            saved_caption = _caption_path(name)
-            saved_caption.parent.mkdir(mode=0o700, exist_ok=True)
-            caption_path = saved_caption
-            caption_path.write_text(caption, encoding="utf-8")
-        # A photo becomes visible only after its caption is saved.
-        staged_path.replace(outp)
-    except OSError:
-        if caption_path is not None:
-            caption_path.unlink(missing_ok=True)
-        raise
-    finally:
-        staged_path.unlink(missing_ok=True)
-    try:
-        taken = _exif_taken_ms(outp)
-        _metadb[name] = {"taken_ms": taken}
+    if STORE:
+        name = f"{_now_ms()}-{secrets.token_hex(16)}{ext}"
+        _validate_upload_image(photo.stream, expected_format)
+        photo.stream.seek(0)
+        STORE.publish(name, photo.stream, caption)
+        _metadb[name] = {"taken_ms": _exif_taken_ms(UPLOAD_DIR / name)}
         _save_metadb()
-    except Exception:
-        pass
+    else:
+        _save_standalone_upload(photo, stem, ext, caption, expected_format)
     if pin_matches:
         if not upload_csrf:
             upload_csrf = secrets.token_urlsafe(32)
@@ -904,6 +988,19 @@ def delete():
     if not name or name in {".", ".."} or "\\" in name or Path(name).name != name:
         return ("Bad name", 400)
     p = (UPLOAD_DIR / name)
+    if STORE:
+        STORE.check_registry()
+        if not hosted.valid_leaf(name):
+            return ("Bad name", 400)
+        if p.suffix.lower() not in ALLOWED or not STORE.info("uploads", name, optional=True):
+            return ("Not found", 404)
+        caption = STORE.info("captions", name, optional=True)
+        STORE.remove("uploads", name)
+        if caption:
+            STORE.remove("captions", name)
+        _metadb.pop(name, None)
+        _save_metadb()
+        return ("", 204)
     if p.is_file() and p.suffix.lower() in ALLOWED:
         try:
             p.unlink()
@@ -1069,6 +1166,12 @@ OFFLINE_GALLERY_HTML = """<!doctype html>
 def readiness():
     """Check the storage used by this worker."""
     try:
+        if STORE:
+            for folder in ("", *hosted.SUBDIRS):
+                with STORE.temporary(folder) as probe:
+                    probe.write(b"ready")
+                    probe.flush()
+            return ("", 204, {"Cache-Control": "no-store"})
         directories = [DATA_DIR, UPLOAD_DIR]
         captions = DATA_DIR / "captions"
         if _uploads_enabled() and captions.exists():
@@ -1084,31 +1187,55 @@ def readiness():
     return ("", 204, {"Cache-Control": "no-store"})
 
 
+def _build_zip(target):
+    photos = []
+    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        paths = (UPLOAD_DIR / name for name in STORE.names("uploads")) if STORE else UPLOAD_DIR.iterdir()
+        for p in sorted(paths):
+            if p.suffix.lower() not in ALLOWED:
+                continue
+            if STORE:
+                with STORE.open("uploads", p.name) as source, zf.open(p.name, "w") as member:
+                    shutil.copyfileobj(source, member)
+            elif p.is_file():
+                zf.write(p, arcname=p.name)
+            else:
+                continue
+            photos.append({
+                "name": p.name,
+                "url": "./" + quote(p.name, safe=""),
+                "caption": _photo_caption(p),
+            })
+        zf.writestr("index.html", render_template_string(OFFLINE_GALLERY_HTML, photos=photos))
+
+
 @app.get("/download")
 def download_zip():
-    if not (_has_view_access() or _admin_pin_matches(request.headers.get("X-Admin-Pin", ""))):
+    authorized = _has_admin_session() if STORE else _has_view_access()
+    if not (authorized or _admin_pin_matches(request.headers.get("X-Admin-Pin", ""))):
         return ("Forbidden", 403)
     if PHOTO_DIR.resolve() != UPLOAD_DIR.resolve():
         return ("ZIP download is only supported for uploads/ in this mode", 409)
-    """Create a ZIP of all images in /uploads and return it as attachment.
-       The ZIP is written to a temp dir under DATA_DIR and deleted after response.
-    """
-    ts_str = time.strftime("%Y%m%d-%H%M%S")
+    ts_str = datetime.fromtimestamp(_now()).strftime("%Y%m%d-%H%M%S")
+    if STORE:
+        STORE.check_registry()
+        STORE.names("exports")
+        archive = STORE.temporary("exports")
+        try:
+            _build_zip(archive)
+            size = archive.tell()
+            archive.seek(0)
+            response = send_file(archive, as_attachment=True, download_name=f"photowall-{ts_str}.zip",
+                                 mimetype="application/zip")
+            response.content_length = size
+            return response
+        except Exception:
+            archive.close()
+            raise
+
     tmpdir = tempfile.mkdtemp(prefix="photowall_zip_", dir=DATA_DIR)
     zpath = Path(tmpdir) / f"photowall-{ts_str}.zip"
-    # Build zip
-    photos = []
-    with zipfile.ZipFile(zpath, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for p in sorted(UPLOAD_DIR.iterdir()):
-            if p.is_file() and p.suffix.lower() in ALLOWED:
-                # Keep original filename inside the zip
-                zf.write(p, arcname=p.name)
-                photos.append({
-                    "name": p.name,
-                    "url": "./" + quote(p.name, safe=""),
-                    "caption": _photo_caption(p),
-                })
-        zf.writestr("index.html", render_template_string(OFFLINE_GALLERY_HTML, photos=photos))
+    _build_zip(zpath)
     # Cleanup after send
     @after_this_request
     def _cleanup(response):
@@ -1138,7 +1265,7 @@ def _tile_thumbnail(path: str, file_size: int, modified_ns: int, changed_ns: int
     if not image_format:
         return None
     try:
-        with Image.open(path, formats=[image_format]) as source:
+        with _image_source(path) as file, Image.open(file, formats=[image_format]) as source:
             if source.width * source.height > MAX_FRAME_PIXELS or max(source.size) <= TILE_SIZE[0]:
                 return None
             # Keep animation and transparency by serving the original in those cases.
@@ -1163,23 +1290,45 @@ def serve_upload(filename):
     basename = Path(filename).name
     if basename.startswith(UPLOAD_TEMP_PREFIX) and basename.endswith(UPLOAD_TEMP_SUFFIX):
         abort(404)
+    if STORE:
+        if not hosted.valid_leaf(filename) or Path(filename).suffix.lower() not in ALLOWED:
+            abort(404)
+        try:
+            info = STORE.info("uploads", filename)
+        except FileNotFoundError:
+            abort(404)
     if request.args.get("size") == "tile":
         path = safe_join(str(PHOTO_DIR), filename)
         if path is None:
             abort(404)
-        try:
-            info = os.stat(path)
-        except OSError:
-            abort(404)
+        if not STORE:
+            try:
+                info = os.stat(path)
+            except OSError:
+                abort(404)
         if not S_ISREG(info.st_mode):
             abort(404)
         thumbnail = _tile_thumbnail(path, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
         if thumbnail is not None:
             return Response(thumbnail, mimetype="image/jpeg", headers={"Cache-Control": "private, no-store"})
+    if STORE:
+        source = STORE.open("uploads", filename)
+        try:
+            info = os.fstat(source.fileno())
+            resp = send_file(source, download_name=filename, conditional=False,
+                             etag=f"{info.st_ino}-{info.st_mtime_ns}-{info.st_size}",
+                             last_modified=info.st_mtime)
+            resp.content_length = info.st_size
+            return resp.make_conditional(request, accept_ranges=True, complete_length=info.st_size)
+        except Exception:
+            source.close()
+            raise
     resp = send_from_directory(PHOTO_DIR, filename, conditional=True, etag=True)
     if not VIEW_PIN:
         resp.headers["Cache-Control"] = "public, max-age=604800, immutable"
     return resp
 
 if __name__ == "__main__":
+    if STORE:
+        raise RuntimeError("Hosted events require a private WSGI server")
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "8081")))

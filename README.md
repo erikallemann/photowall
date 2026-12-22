@@ -44,7 +44,9 @@ its intended recipients.
 
 ## Configuration
 
-Environment variables read at startup:
+Standalone mode is the default. The separate [hosted worker contract](docs/hosted-contract.md) is for synthetic Linux isolation tests only. Hosted ZIPs require organizer access. Scheduled access and automatic removal are still pending.
+
+### Standalone environment variables
 
 - `ADMIN_PIN` – signs in to `/admin` for photo viewing, moderation and export. Scripts use `X-Admin-Pin` on `/delete`, `/rescan`, and `/download`.
 - `UPLOAD_PIN` – optional guest upload gate. The first successful PIN-protected upload unlocks further uploads in that browser session. Scripts can keep sending `X-Upload-Pin` on `/upload`.
