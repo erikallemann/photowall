@@ -17,16 +17,11 @@
 }
 .screen-header {
   top: 0;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: .55rem;
   padding-block: .8rem 1.4rem;
   background: linear-gradient(var(--scrim), transparent);
 }
 .screen-header h1 { margin: 0; font: 500 clamp(1.55rem, 4vw, 2.5rem)/1 var(--display-font); }
-.screen-header nav, .controls { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; }
+.controls { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; }
 .screen-footer {
   bottom: 0;
   display: grid;
@@ -49,6 +44,7 @@
 #previous, #next { width: 44px; padding: 0; font-size: 1.45rem; }
 #hint { max-width: 28rem; text-align: center; color: var(--muted); font-size: .75rem; }
 #hint p { margin: .35rem 0 0; }
+#wrap:fullscreen .screen-header > :is(.view-nav, .appearance-controls) { display: none; }
 #wrap:fullscreen.idle { cursor: none; }
 #wrap:fullscreen.idle .overlay:not(:has(:focus-visible)) { opacity: 0; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) {
