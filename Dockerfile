@@ -6,7 +6,7 @@ COPY deploy/requirements-container.txt /tmp/requirements-container.txt
 RUN pip install --no-cache-dir --only-binary=:all: -r /tmp/requirements-container.txt \
     && install -d -o 10001 -g 10001 /data
 
-COPY photowall.py ./
+COPY photowall.py hosted.py ./
 COPY static/ static/
 COPY templates/ templates/
 
