@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="{{ ui_lang }}" data-default-theme="dark"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ t('Admin Photowall') }}</title>
+<script src="{{ url_for('static', filename='theme.js') }}"></script>
+<link rel="stylesheet" href="{{ url_for('static', filename='guest.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='locked.css') }}"></head>
+<body>
+<main>
+  <div class="guest-heading">
+    <span class="wordmark">Photowall</span>
+    {% include 'appearance_controls.html' %}
+  </div>
+  {% if setup %}
+  <h1>{{ t('Event setup') }}</h1>
+  <p>{{ event.hostname }}</p>
+  <svg width="240" height="90" role="img" aria-label="{{ t('Test image') }}" viewBox="0 0 240 90">
+    <rect width="240" height="90" rx="8" fill="#86cbe1"/>
+    <circle cx="185" cy="27" r="15" fill="#ffe58d"/>
+    <path d="M0 80L64 22L144 90H0Z" fill="#207365"/>
+    <path d="M80 90L148 43L240 90Z" fill="#375474"/>
+  </svg>
+  <p>{{ t('Test image') }} · {{ t('Uploads enabled') if can_upload else t('Uploads are closed') }}</p>
+  <p>{{ t('Guest access (UTC)') }}<br>{{ event.opens_at.strftime('%Y-%m-%d %H:%M:%S') }} – {{ event.guest_until.strftime('%Y-%m-%d %H:%M:%S') }}</p>
+  {% else %}
+  <h1>{{ t('Download ZIP') }}</h1>
+  <p><a class="button primary" href="{{ url_for('download_zip') }}">{{ t('Download ZIP') }}</a></p>
+  {% endif %}
+  <p>{{ t('Export ends (UTC)') }}<br>{{ event.final_until.strftime('%Y-%m-%d %H:%M:%S') }}</p>
+  <p>{{ t('Downloads and offline ZIPs may contain GPS data and cannot be recalled.') }}</p>
+  <form method="post" action="{{ url_for('admin_sign_out') }}">
+    <input type="hidden" name="csrf" value="{{ admin_csrf }}">
+    <button type="submit">{{ t('Sign out') }}</button>
+  </form>
+</main>
+</body></html>

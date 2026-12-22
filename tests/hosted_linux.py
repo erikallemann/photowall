@@ -11,6 +11,7 @@ import sys
 import time
 import zipfile
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from http.client import HTTPConnection
 from pathlib import Path
 from urllib.parse import urlencode
@@ -55,14 +56,14 @@ class Worker:
         self.registry = hosted.STATE / "registry" / f"{self.id}.json"
         operator_file(self.registry, dict(
             id=self.id, uid=uid, hostname=self.host, state="active", release=RELEASE,
-            opens_at="2027-01-01T10:00:00Z", guest_until="2027-01-02T10:00:00Z",
-            final_until="2027-01-03T10:00:00Z", max_photos=250, max_bytes=2**31,
+            **hosted.rehearsal_schedule((datetime.now(timezone.utc) - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")),
+            max_photos=250, max_bytes=2**31,
         ), uid)
         self.keys = hosted.CONFIG / self.id / "credentials.json"
         self.keys.parent.mkdir()
-        self.view, self.upload, self.admin = (secrets.token_urlsafe(16) for _ in range(3))
-        operator_file(self.keys, dict(id=self.id, VIEW_PIN=self.view, UPLOAD_PIN=self.upload,
-                                      ADMIN_PIN=self.admin, SECRET_KEY=secrets.token_hex(32)), uid)
+        credentials = hosted.new_credentials(self.id)
+        self.view, self.upload, self.admin = (credentials[key] for key in ("VIEW_PIN", "UPLOAD_PIN", "ADMIN_PIN"))
+        operator_file(self.keys, credentials, uid)
         self.env = dict(PATH=os.environ["PATH"], PHOTOWALL_MODE="hosted", PHOTOWALL_EVENT_ID=self.id,
                         PHOTOWALL_DATA_DIR=str(self.root), ALLOW_UPLOAD="1", PYTHONDONTWRITEBYTECODE="1")
         self.identity = dict(user=uid, group=uid, extra_groups=[], cwd=BASE, env=self.env)
@@ -93,7 +94,7 @@ class Worker:
             for _ in range(100):
                 assert process.poll() is None, "worker failed to start"
                 if self.socket.exists():
-                    assert self.request("/readyz", status=204) == b""
+                    assert self.request("/readyz", status=204, headers={"Host": "localhost"}) == b""
                     break
                 time.sleep(0.05)
             else:
@@ -141,6 +142,8 @@ class Worker:
         assert len(self.tile) < len(self.original)
 
     def verify(self, other):
+        self.request("/readyz", 404)
+        self.request("/list", 403, cookie=self.viewer, headers={"Host": other.host})
         assert self.request("/uploads/same.jpg", cookie=self.viewer) == self.original
         assert self.request("/uploads/same.jpg?size=tile", cookie=self.viewer) == self.tile != other.tile
         assert json.loads(self.request("/list?sort=taken", cookie=self.viewer))["items"] == self.items
@@ -234,7 +237,21 @@ def main():
             assert (a.root / "uploads" / "same.jpg").read_bytes() == a.original
             b.verify(a)
             a.registry.write_bytes(original)
+            if restart:
+                updated = json.loads(a.keys.read_text())
+                updated["VIEW_PIN"] = hosted.new_credentials(a.id)["VIEW_PIN"]
+                operator_file(a.keys, updated, a.uid)
+                a.request("/list", 503, cookie=a.viewer)
+                a.request("/download", 503, cookie=a.organizer)
+                b.verify(a)
         print("Two-user isolation passed", "after restart" if restart else "before restart", flush=True)
+    with a.running():
+        a.request("/list", 403, cookie=a.viewer)
+        a.request("/download", 403, cookie=a.organizer)
+        a.request("/upload", 403, cookie=a.uploader, body=b"", headers={"X-Upload-CSRF-Token": a.token})
+        a.request("/list", 403, headers={"X-View-Pin": a.view})
+        a.request("/list", headers={"X-View-Pin": updated["VIEW_PIN"]})
+    print("Credential rotation revoked all previous sessions", flush=True)
 
 
 if __name__ == "__main__":

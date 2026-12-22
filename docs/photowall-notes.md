@@ -121,7 +121,7 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
 * `PHOTO_READONLY` — set to `0/false` to allow mutations when browsing `uploads/` (default: read-only when `PHOTO_ROOT` points elsewhere).
 * `PHOTO_SKIP_HIDDEN` — set to `0/false` to include dotfiles/dotfolders (default: `1`).
 * `VIEW_PIN` — gates viewer pages, photo lists, direct images and ZIP export. Enter the PIN once per browser session or pass the `X-View-Pin` header for programmatic requests.
-* `EVENT_EXPIRES_AT` — optional viewer cutoff for a PIN-protected event. Set an ISO 8601 date/time with an explicit timezone, such as `2026-12-01T20:00:00Z`. Startup requires a valid date, a `VIEW_PIN`, and a `SECRET_KEY` distinct from the PINs.
+* `EVENT_EXPIRES_AT` — optional viewer and upload cutoff for a PIN-protected event. Set an ISO 8601 date/time with an explicit timezone, such as `2026-12-01T20:00:00Z`. Startup requires a valid date, a `VIEW_PIN`, and a `SECRET_KEY` distinct from the PINs.
 * `SECRET_KEY` — set an independent random signing secret shared across workers. A single-process preview can use the generated process-local key.
 * `PHOTOWALL_SECURE_COOKIES` — set to `1` when serving the app over HTTPS.
 * `PORT` — optional, defaults to 8081.
@@ -182,7 +182,7 @@ The example overrides the upstream `X-Upload-Pin` header for standalone deployme
 - Configure `VIEW_PIN` before publishing the event. Set a stable, independently generated `SECRET_KEY` across workers so browser sessions work across requests.
 - Route originals, wall tiles, slideshow images and ZIPs through Flask. Keep photo directories out of public file-server roots. Bypass caching for protected event hosts at the CDN and any other proxy, including URLs with query strings. Disable any image transformation or direct storage route that would serve copies outside the app's access checks. [Cloudflare cache rules](https://developers.cloudflare.com/cache/how-to/cache-rules/settings/)
 - When converting a previously public instance, use a fresh event hostname for protected content, remove access through the old public hostname and purge its cached URLs, including query variants. Edge purge affects CDN copies. Previously downloaded files, browser copies and screenshots may still exist on viewers' devices. [Cloudflare cache invalidation](https://developers.cloudflare.com/cache/guides/invalidate-cache/)
-- After `EVENT_EXPIRES_AT`, new viewer requests receive HTTP 410 even with a valid PIN or session. An open wall or slideshow shows the expiry message on its next successful poll. The cutoff controls viewer access. Storage cleanup and any previously started downloads need to be managed separately.
+- After `EVENT_EXPIRES_AT`, new viewer requests receive HTTP 410 even with a valid PIN or session. An open wall or slideshow shows the expiry message on its next successful poll. The cutoff also blocks uploads, including authorized uploads. Storage cleanup and any previously started downloads need to be managed separately.
 - Verify the production hostname with a synthetic photo before an event. Load the wall, slideshow and ZIP with a valid PIN, then request the same URLs in a fresh session. Check for HTTP 403 and `private, no-store` on protected media denials. Check that neither response is a CDN cache hit. Set a short deadline and repeat with both sessions after it passes. Expect HTTP 410 and no image or ZIP bytes. Also check that no direct origin or static-file URL returns the photo.
 
 Reload:

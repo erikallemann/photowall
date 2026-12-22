@@ -1,6 +1,6 @@
 # Hosted worker contract
 
-[Phase 2 of the hosting plan](event-hosting-plan.md#2-define-the-hosted-event-contract) covers a single worker and its private files. Use synthetic data only. The worker validates the schedule and limits but **does not enforce deadlines or quotas**. Provisioning, routing and event removal are still pending. The standalone service and container defaults remain unchanged.
+[Phases 2 and 3 of the hosting plan](event-hosting-plan.md#3-enforce-access-and-deadlines-in-the-application) cover a single worker, its private files and scheduled access. Use synthetic data only. The worker enforces deadlines without a cleanup timer. Provisioning, routing, quota enforcement and removal are still pending.
 
 ## Starting a worker
 
@@ -8,7 +8,7 @@ Use one unprivileged Linux UID per event with a matching private primary GID, no
 
 Set `PHOTOWALL_MODE=hosted`, `PHOTOWALL_EVENT_ID=<id>` and `PHOTOWALL_DATA_DIR=/var/lib/photowall/events/<id>`. Set `ALLOW_UPLOAD=1` to accept uploads. The default is `0`. The usual language preference is available. Scan caching is disabled and session cookies require HTTPS. Leave standalone PINs, signing key, library settings, public upload page and `EVENT_EXPIRES_AT` unset.
 
-Generate each ID once with `hosted.new_event_id()`. Its 32 lowercase hexadecimal characters identify the registry record, credentials, data directory and socket directory. Keep any display name separate. A request hostname never selects the event.
+Generate each ID once with `hosted.new_event_id()`. Its 32 lowercase hexadecimal characters identify the registry record, credentials, data directory and socket directory. Keep any display name separate. A request hostname never selects the event. Forward only HTTPS requests with the original event Host to its socket. Leave all client PIN headers intact. Keep the socket private and exclude `/readyz` from public routing. Probe it directly over the socket with `Host: localhost`. This storage check returns 204 regardless of the schedule. The public event Host receives 404.
 
 ## Operator files
 
@@ -29,13 +29,30 @@ The registry is a JSON object with exactly these fields and no duplicate keys.
 * `opens_at`, `guest_until`, `final_until` are strictly increasing UTC strings in `YYYY-MM-DDTHH:MM:SSZ` form.
 * `max_photos` and `max_bytes` are positive JSON integers.
 
-The credentials object has exactly `id`, `VIEW_PIN`, `UPLOAD_PIN`, `ADMIN_PIN` and `SECRET_KEY`. Generate the three PINs independently for each event with `secrets.token_urlsafe(16)` and the signing secret separately with `secrets.token_hex(32)`. The worker rejects missing, duplicate and placeholder credentials. It binds the session signing key to the event ID. The operator is responsible for unique UIDs and fresh credentials across events.
+Generate the credentials object once with `hosted.new_credentials(event_id)`. It contains exactly `id`, `VIEW_PIN`, `UPLOAD_PIN`, `ADMIN_PIN` and `SECRET_KEY`. The worker rejects missing, duplicate and placeholder credentials. Assign unique UIDs and fresh credentials to each event.
+
+## Access windows
+
+Use `hosted.rehearsal_schedule("2027-01-01T10:00:00Z")` for the three UTC registry fields. The default allows guests for 24 hours. Pass `guest_hours=72` for a longer test. Both give organizers another 24 hours to export. The opening instant is included and both cutoffs are exclusive. Choose an opening time appropriate for the test. The worker uses the system clock.
+
+| Period | Available actions |
+| --- | --- |
+| Before opening | Sign in at `/admin` to check the hostname, upload setting, synthetic test image and UTC schedule. Event photos and ZIPs remain inaccessible. |
+| From opening to guest cutoff | Viewers can browse and retrieve individual originals. Uploads require separate upload access and `ALLOW_UPLOAD=1`. Organizers can view, moderate, rescan and export. |
+| From guest cutoff to final cutoff | Event content and writes return 410. Organizers can sign in or out at `/admin` and download the ZIP there without opening the gallery. |
+| From final cutoff | All public event routes return 410. The private storage probe remains available. |
+
+The worker checks the registry and credentials on each event request. Suspension, unexpected changes or unreadable settings block the running worker with 503. Set the registry state to `suspended` to deny access. To rotate access, replace the private credentials file with fresh values under the same ownership and mode, then restart the worker. Changing even one PIN invalidates **all** existing session cookies. Never restore old credentials to resume service.
+
+Hosted sessions use a Secure, HttpOnly, host-only cookie with SameSite Strict. Each grant lasts up to one hour. Re-enter the PIN when a projector session expires. Organizer sign-out revokes that session, including copied cookies, by deleting its private marker in `tmp/`. Expired markers are removed at the next organizer login. A copied, unexpired cookie is a bearer credential until revocation or cutoff.
+
+Scripts can use `X-View-Pin` to read, `X-Upload-Pin` to upload and `X-Admin-Pin` for export, delete and rescan. Browser writes using cookies require the upload or organizer CSRF token. PIN failures are limited to 20 per role in a rolling minute, including form and header attempts. Authorized upload requests are limited to 120 per minute. Limits are shared across this event, return 429 when exhausted and reset on worker restart. Busy events can exhaust the allowance for other guests.
 
 ## Storage and downloads
 
-Hosted uploads use generated filenames and separate Unicode caption files. Storage accepts private mode 0600 regular files with a single link, flat names and no symlinks. The worker uses directory descriptors to open files, stage uploads and remove photos. Multipart bodies and ZIPs use private temporary files. Export and photo deletion recheck the registry against the startup record. Restart after correcting any inconsistent settings.
+Hosted uploads use generated filenames and separate Unicode caption files. Storage accepts private mode 0600 regular files with a single link, flat names and no symlinks. The worker uses directory descriptors to open files, stage uploads and remove photos. Multipart bodies and ZIPs use private temporary files. The worker rechecks access before publishing a photo, deleting it or sending a completed ZIP. It stops yielding original and archive bytes at the applicable cutoff or session expiry. Already buffered bytes may still arrive. The operator must stop the worker and disable routing during teardown.
 
-Only an organizer session or `X-Admin-Pin` can download the ZIP. Viewer access still permits downloading individual originals, including their embedded metadata. Use the [standalone instructions](../README.md#configuration) for external libraries, public media or viewer ZIPs.
+**Tell organizers and guests before uploading.** Authorized viewers receive original files, including embedded GPS data. Slideshows and direct links use originals, and tiles may fall back to them. Remove sensitive metadata before uploading. Only an organizer session or `X-Admin-Pin` can download the ZIP. Downloads and offline archives remain outside service control after expiry. Use the [standalone instructions](../README.md#configuration) for external libraries, public media or viewer ZIPs.
 
 ## Reproduce the isolation check
 
@@ -46,4 +63,4 @@ docker build -t photowall:contract-test .
 docker run --rm -i --network none --user 0:0 photowall:contract-test python - < tests/hosted_linux.py
 ```
 
-The check uses different synthetic photos with the same filename, verifies both workers before and after restart, and tests both directions of data, credential and socket isolation. It also checks denial of writes to operator files, invalid startup settings, and export and removal with a damaged registry. The proxy and service files are permission fixtures. No live proxy, TLS, systemd deployment or event purge is exercised.
+The check uses different synthetic photos with the same filename, verifies both workers before and after restart, and tests both directions of data, credential and socket isolation. It also checks denial of writes to operator files, invalid startup settings, public readiness denial, export and removal with a damaged registry, and session revocation after PIN rotation. The proxy and service files are permission fixtures. No live proxy, TLS, systemd deployment or event purge is exercised.

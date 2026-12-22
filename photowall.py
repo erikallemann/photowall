@@ -22,10 +22,11 @@ from pathlib import Path
 from stat import S_ISREG
 from typing import Optional
 from urllib.parse import quote, unquote
-from flask import Flask, request, send_from_directory, jsonify, Response, send_file, after_this_request, session, redirect, render_template, render_template_string, abort
+from flask import Flask, g, request, send_from_directory, jsonify, Response, send_file, after_this_request, session, redirect, render_template, render_template_string, abort
 from PIL import Image, ImageOps
 from werkzeug.exceptions import BadRequest, RequestEntityTooLarge
 from werkzeug.security import safe_join
+from werkzeug.wsgi import ClosingIterator
 
 # ---------- Paths & config ----------
 BASE = Path(__file__).resolve().parent
@@ -154,9 +155,11 @@ if STORE:
     def storage_error(error):
         return ("Event storage unavailable", 503, {"Cache-Control": "no-store"})
 
-    @app.before_request
-    def check_storage():
-        STORE.check_layout()
+    HOSTED_SESSION_SECONDS = 3600
+    app.config.update(SESSION_COOKIE_NAME="__Host-photowall", SESSION_COOKIE_SAMESITE="Strict",
+                      PERMANENT_SESSION_LIFETIME=HOSTED_SESSION_SECONDS)
+    pin_failures = {role: hosted.MinuteLimit(20) for role in ("view", "admin", "upload")}
+    upload_limit = hosted.MinuteLimit(120)
 
 
 ADMIN_SESSION_SECONDS = 12 * 60 * 60
@@ -193,6 +196,8 @@ def ui_translation_context():
         "ui_lang": language,
         "ui_strings": strings,
         "can_upload": _uploads_enabled(),
+        "hosted_event": bool(STORE),
+        "organizer_only": bool(STORE) and g.period != "live",
         "organizer_available": bool(ADMIN_PIN),
         "t": lambda message: strings.get(message, message),
     }
@@ -566,12 +571,158 @@ def _list_subdirs(rel_base: str = "") -> list[str]:
 # ---------- Routes ----------
 _PRIVATE_VIEW_ENDPOINTS = {"root", "wall", "slideshow", "admin", "enter_pin", "serve_upload", "download_zip"}
 _PRIVATE_ADMIN_ENDPOINTS = {"admin", "admin_sign_out", "download_zip", "delete", "rescan_metadata"}
-_EXPIRING_ENDPOINTS = _PRIVATE_VIEW_ENDPOINTS | {"list_dirs", "list_files"}
+_EXPIRING_ENDPOINTS = _PRIVATE_VIEW_ENDPOINTS | {"list_dirs", "list_files", "upload"}
 _LOCALIZED_PAGES = {"root", "wall", "slideshow", "enter_pin", "admin", "download_zip"}
+
+
+# Explicit hosted allowlist. Flask also routes HEAD to GET and synthesizes
+# OPTIONS, so check the verb even when routing found a known endpoint.
+_HOSTED_GET = {
+    "static": "assets", "admin": "organizer", "download_zip": "export",
+    "root": "gallery", "wall": "gallery", "slideshow": "gallery",
+    "list_dirs": "view", "list_files": "view", "serve_upload": "view",
+}
+_HOSTED_POST = {
+    "admin": "organizer", "admin_sign_out": "sign_out", "enter_pin": "enter",
+    "set_language": "language", "upload": "upload", "delete": "moderate",
+    "rescan_metadata": "moderate",
+}
+_ORGANIZER_ONLY = {"organizer", "sign_out", "assets"}
+
+
+def _hosted_pin(role, candidate, expected):
+    attempts = pin_failures[role]
+    now = _now()
+    if attempts.full(now):
+        abort(429)
+    if isinstance(candidate, str) and hmac.compare_digest(candidate.encode(), expected.encode()):
+        return True
+    attempts.record(now)
+    return False
+
+
+def _hosted_period():
+    STORE.check_registry(credentials)
+    period = EVENT.period(_now())
+    if period == "closed":
+        abort(410)
+    return period
+
+
+def _recheck_hosted_access():
+    period = _hosted_period()
+    if period != "live" and not (g.action == "export" and period == "export"):
+        abort(410)
+    if _now() >= g.access_until:
+        abort(403)
+
+
+def _hosted_authorize():
+    host = request.environ.get("HTTP_HOST", "").lower()
+    if request.endpoint == "readiness":
+        # Probe the private socket with a separate Host. The proxy must
+        # preserve the public Host and never forward this path.
+        if (host != "localhost" or request.remote_addr not in (None, "", "127.0.0.1", "::1")
+                or request.method not in ("GET", "HEAD")):
+            abort(404)
+        STORE.check_layout()
+        return
+    if host not in (EVENT.hostname, EVENT.hostname + ":443"):
+        abort(403)
+    origin = request.headers.get("Origin")
+    if origin is not None and origin != "https://" + EVENT.hostname:
+        abort(403)
+    if request.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site"):
+        if request.method != "GET" or request.headers.get("Sec-Fetch-Mode") != "navigate":
+            abort(403)
+
+    g.period = _hosted_period()
+    methods = {"GET": _HOSTED_GET, "HEAD": _HOSTED_GET, "POST": _HOSTED_POST}
+    action = methods.get(request.method, {}).get(request.endpoint)
+    if not action:
+        abort(404)
+    if request.method == "POST" and action != "upload":
+        request.max_content_length = 8192
+    g.action = action
+    g.access_until = EVENT.final_until.timestamp() if action == "export" else EVENT.guest_until.timestamp()
+    if g.period != "live":
+        if action == "assets" and request.view_args["filename"] not in ("theme.js", "guest.css", "locked.css", "mark.svg"):
+            abort(410)
+        if action not in _ORGANIZER_ONLY and not (action == "export" and g.period == "export"):
+            abort(410)
+
+    if action in ("view", "gallery"):
+        if "X-View-Pin" in request.headers:
+            if not _hosted_pin("view", request.headers["X-View-Pin"], VIEW_PIN):
+                abort(403)
+        elif _has_admin_session():
+            g.access_until = min(g.access_until, session["admin_until"])
+        elif _now() < session.get("view_until", 0):
+            g.access_until = min(g.access_until, session["view_until"])
+        elif action == "gallery":
+            return render_template("locked.html")
+        else:
+            abort(403)
+    elif action in ("moderate", "export"):
+        if "X-Admin-Pin" in request.headers:
+            if not _hosted_pin("admin", request.headers["X-Admin-Pin"], ADMIN_PIN):
+                abort(410 if g.period == "export" else 403)
+        elif _has_admin_session():
+            if action == "moderate" and not _admin_csrf_matches(request.headers.get("X-CSRF-Token", "")):
+                abort(403)
+            g.access_until = min(g.access_until, session["admin_until"])
+        else:
+            abort(410 if g.period == "export" else 403)
+    elif action == "sign_out":
+        if not _has_admin_session() or not _admin_csrf_matches(request.form.get("csrf", "")):
+            abort(403)
+    elif action == "upload":
+        if not _uploads_enabled():
+            abort(403)
+        if "X-Upload-Pin" in request.headers:
+            if not _hosted_pin("upload", request.headers["X-Upload-Pin"], UPLOAD_PIN):
+                abort(403)
+        else:
+            token = _upload_session_token()
+            supplied = request.headers.get("X-Upload-CSRF-Token", "")
+            if not token or not hmac.compare_digest(token.encode(), supplied.encode()):
+                abort(403)
+            g.access_until = min(g.access_until, session["upload_until"])
+        now = _now()
+        if upload_limit.full(now):
+            abort(429)
+        upload_limit.record(now)
+    elif action not in ("organizer", "enter", "language", "assets"):
+        abort(403)
+    STORE.check_layout()
+
+
+def _guard_transfer(response, until):
+    # Keep the original close hook, including when a client disconnects.
+    # Bypass WSGI sendfile so a slow reader cannot extend the window.
+    source = response.response
+
+    def chunks():
+        checked = _now()
+        for chunk in source:
+            now = _now()
+            if now >= until:
+                return
+            if now - checked >= 1:
+                try:
+                    STORE.check_registry(credentials)
+                except (hosted.UnsafeStorage, OSError):
+                    return
+                checked = now
+            yield chunk
+
+    response.response = ClosingIterator(chunks(), getattr(source, "close", None))
 
 
 @app.before_request
 def enforce_event_expiry():
+    if STORE:
+        return _hosted_authorize()
     if (
         EVENT_EXPIRES_AT is not None
         and request.endpoint in _EXPIRING_ENDPOINTS
@@ -585,7 +736,15 @@ def enforce_event_expiry():
 
 @app.after_request
 def prevent_private_cache(response):
-    if VIEW_PIN and request.endpoint in _PRIVATE_VIEW_ENDPOINTS:
+    if STORE:
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.vary.update(("Cookie", "X-View-Pin", "X-Admin-Pin", "X-Upload-Pin"))
+        if (request.method == "GET" and request.endpoint in ("serve_upload", "download_zip")
+                and response.status_code in (200, 206)):
+            _guard_transfer(response, g.access_until)
+    elif VIEW_PIN and request.endpoint in _PRIVATE_VIEW_ENDPOINTS:
         response.headers["Cache-Control"] = "private, no-store"
         response.vary.update(("Cookie", "X-View-Pin"))
     if request.endpoint in _PRIVATE_ADMIN_ENDPOINTS:
@@ -601,6 +760,8 @@ def prevent_private_cache(response):
 
 
 def _has_view_access() -> bool:
+    if STORE:
+        return g.action in ("view", "gallery")
     if not VIEW_PIN:
         return True
     # Allow header override for programmatic access
@@ -622,6 +783,7 @@ def _has_admin_session() -> bool:
         bool(ADMIN_PIN)
         and _now() < session.get("admin_until", 0)
         and hmac.compare_digest(session.get("admin_proof", ""), _admin_proof())
+        and (not STORE or STORE.info("tmp", session["admin_marker"], optional=True) is not None)
     )
 
 
@@ -642,6 +804,8 @@ def _upload_proof() -> str:
 
 
 def _upload_session_token() -> str:
+    if STORE and _now() >= session.get("upload_until", 0):
+        return ""
     if UPLOAD_PIN and hmac.compare_digest(session.get("upload_proof", ""), _upload_proof()):
         return session.get("upload_csrf", "")
     return ""
@@ -679,7 +843,7 @@ def set_language():
         UI_LANGUAGE_COOKIE,
         language,
         max_age=365 * 24 * 60 * 60,
-        secure=request.is_secure,
+        secure=bool(STORE) or request.is_secure,
         httponly=True,
         samesite="Lax",
     )
@@ -695,9 +859,15 @@ def enter_pin():
     pin = request.form.get("pin")
     if pin is None and request.is_json:
         data = request.get_json(silent=True) or {}
-        pin = data.get("pin")
-    if (pin or "").strip() == VIEW_PIN:
-        session["view_ok"] = True
+        pin = data.get("pin") if isinstance(data, dict) else None
+    pin = pin.strip() if isinstance(pin, str) else ""
+    valid = _hosted_pin("view", pin, VIEW_PIN) if STORE else pin == VIEW_PIN
+    if valid:
+        if STORE:
+            _recheck_hosted_access()
+            session["view_until"] = int(_now()) + HOSTED_SESSION_SECONDS
+        else:
+            session["view_ok"] = True
         return redirect(_view_redirect_target(request.args.get("next", "")), code=303)
     return Response(_ui_text("Invalid PIN"), status=403, mimetype="text/plain")
 
@@ -755,14 +925,25 @@ def admin():
     if not ADMIN_PIN:
         return render_template("admin_locked.html", admin_enabled=False), 403
     if request.method == "POST":
-        if not _admin_pin_matches(request.form.get("pin", "").strip()):
+        pin = request.form.get("pin", "").strip()
+        valid = _hosted_pin("admin", pin, ADMIN_PIN) if STORE else _admin_pin_matches(pin)
+        if not valid:
             return render_template("admin_locked.html", admin_enabled=True, invalid_pin=True), 403
+        if STORE:
+            _hosted_period()
+            until = int(_now()) + HOSTED_SESSION_SECONDS
+            session["admin_marker"] = STORE.start_admin_session(until, _now())
+            session["admin_until"] = until
+        else:
+            session["admin_until"] = int(_now()) + ADMIN_SESSION_SECONDS
         session["admin_proof"] = _admin_proof()
-        session["admin_until"] = int(_now()) + ADMIN_SESSION_SECONDS
         session["admin_csrf"] = secrets.token_urlsafe(32)
         return redirect("/admin", code=303)
     if not _has_admin_session():
         return render_template("admin_locked.html", admin_enabled=True)
+    if STORE and g.period != "live":
+        return render_template("admin_window.html", setup=g.period == "setup", event=EVENT,
+                               admin_csrf=session["admin_csrf"])
     return render_template(
         "admin.html",
         can_remove=_photo_store_writable(),
@@ -773,7 +954,9 @@ def admin():
 
 @app.post("/admin/sign-out")
 def admin_sign_out():
-    if not _has_admin_session() or not _admin_csrf_matches(request.form.get("csrf", "")):
+    if STORE:
+        STORE.remove("tmp", session.pop("admin_marker"))
+    elif not _has_admin_session() or not _admin_csrf_matches(request.form.get("csrf", "")):
         abort(403)
     for key in ("admin_proof", "admin_until", "admin_csrf"):
         session.pop(key, None)
@@ -901,6 +1084,8 @@ def _save_standalone_upload(photo, stem, ext, caption, expected_format):
         with staged:
             photo.save(staged)
         _validate_upload_image(staged_path, expected_format)
+        if EVENT_EXPIRES_AT is not None and _now() >= EVENT_EXPIRES_AT:
+            abort(410)
         if caption:
             saved_caption = _caption_path(name)
             saved_caption.parent.mkdir(mode=0o700, exist_ok=True)
@@ -928,7 +1113,10 @@ def upload():
         return ("Uploads are disabled", 403)
     pin_matches = False
     upload_csrf = ""
-    if UPLOAD_PIN:
+    if STORE:
+        pin_matches = "X-Upload-Pin" in request.headers
+        upload_csrf = _upload_session_token()
+    elif UPLOAD_PIN:
         pin_matches = hmac.compare_digest(request.headers.get("X-Upload-Pin", "").encode(), UPLOAD_PIN.encode())
         upload_csrf = _upload_session_token()
         if not pin_matches and (
@@ -964,7 +1152,7 @@ def upload():
         name = f"{_now_ms()}-{secrets.token_hex(16)}{ext}"
         _validate_upload_image(photo.stream, expected_format)
         photo.stream.seek(0)
-        STORE.publish(name, photo.stream, caption)
+        STORE.publish(name, photo.stream, caption, _recheck_hosted_access)
         _metadb[name] = {"taken_ms": _exif_taken_ms(UPLOAD_DIR / name)}
         _save_metadb()
     else:
@@ -972,6 +1160,8 @@ def upload():
     if pin_matches:
         if not upload_csrf:
             upload_csrf = secrets.token_urlsafe(32)
+            if STORE:
+                session["upload_until"] = int(_now()) + HOSTED_SESSION_SECONDS
             session["upload_proof"] = _upload_proof()
             session["upload_csrf"] = upload_csrf
         return ("OK", 201, {"X-Upload-CSRF-Token": upload_csrf, "Cache-Control": "no-store"})
@@ -979,7 +1169,7 @@ def upload():
 
 @app.post("/delete")
 def delete():
-    if not _can_write_as_admin():
+    if not STORE and not _can_write_as_admin():
         return ("Forbidden", 403)
     if not _photo_store_writable():
         return ("Read-only mode", 409)
@@ -989,7 +1179,7 @@ def delete():
         return ("Bad name", 400)
     p = (UPLOAD_DIR / name)
     if STORE:
-        STORE.check_registry()
+        _recheck_hosted_access()
         if not hosted.valid_leaf(name):
             return ("Bad name", 400)
         if p.suffix.lower() not in ALLOWED or not STORE.info("uploads", name, optional=True):
@@ -1015,7 +1205,7 @@ def delete():
 
 @app.post("/rescan")
 def rescan_metadata():
-    if not _can_write_as_admin():
+    if not STORE and not _can_write_as_admin():
         return ("Forbidden", 403)
     count = 0
     dirty = False
@@ -1024,6 +1214,8 @@ def rescan_metadata():
         taken_ms, touched = _get_taken_ms_cached(rel, p)
         dirty = dirty or touched
         count += 1
+    if STORE:
+        _recheck_hosted_access()
     if dirty:
         _save_metadb()
     return jsonify({"rescanned": count, "cached": len(_metadb), "dir": rel_dir})
@@ -1195,6 +1387,8 @@ def _build_zip(target):
             if p.suffix.lower() not in ALLOWED:
                 continue
             if STORE:
+                if _now() >= g.access_until:
+                    abort(410 if _now() >= EVENT.final_until.timestamp() else 403)
                 with STORE.open("uploads", p.name) as source, zf.open(p.name, "w") as member:
                     shutil.copyfileobj(source, member)
             elif p.is_file():
@@ -1211,18 +1405,17 @@ def _build_zip(target):
 
 @app.get("/download")
 def download_zip():
-    authorized = _has_admin_session() if STORE else _has_view_access()
-    if not (authorized or _admin_pin_matches(request.headers.get("X-Admin-Pin", ""))):
+    if not STORE and not (_has_view_access() or _admin_pin_matches(request.headers.get("X-Admin-Pin", ""))):
         return ("Forbidden", 403)
     if PHOTO_DIR.resolve() != UPLOAD_DIR.resolve():
         return ("ZIP download is only supported for uploads/ in this mode", 409)
     ts_str = datetime.fromtimestamp(_now()).strftime("%Y%m%d-%H%M%S")
     if STORE:
-        STORE.check_registry()
         STORE.names("exports")
         archive = STORE.temporary("exports")
         try:
             _build_zip(archive)
+            _recheck_hosted_access()
             size = archive.tell()
             archive.seek(0)
             response = send_file(archive, as_attachment=True, download_name=f"photowall-{ts_str}.zip",

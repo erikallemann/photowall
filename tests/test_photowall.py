@@ -370,6 +370,18 @@ def test_private_photo_access_including_range_and_revalidation(client, monkeypat
         assert response.data == expected_bytes
 
 
+def test_authorized_upload_stops_at_event_deadline(client, monkeypatch):
+    monkeypatch.setattr(photowall, "VIEW_PIN", "viewer")
+    monkeypatch.setattr(photowall, "UPLOAD_PIN", "uploader")
+    monkeypatch.setattr(photowall, "ALLOW_UPLOAD", True)
+    monkeypatch.setattr(photowall, "EVENT_EXPIRES_AT", 1234)
+    monkeypatch.setattr(photowall, "_now", lambda: 1234)
+    response = client.post("/upload", headers={"X-Upload-Pin": "uploader"},
+                           data={"file": (io.BytesIO(_small_jpeg_bytes()), "late.jpg")})
+    assert response.status_code == 410
+    assert not list(photowall.UPLOAD_DIR.iterdir())
+
+
 def test_viewer_access_ends_at_event_deadline(client, monkeypatch):
     monkeypatch.setattr(photowall, "VIEW_PIN", "viewer")
     deadline = time.time() + 60

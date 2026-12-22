@@ -9,9 +9,10 @@ import secrets
 import shutil
 import stat
 import tempfile
+from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass, field, fields
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 STATE = Path("/var/lib/photowall")
@@ -23,6 +24,35 @@ SUBDIRS = ("uploads", "captions", "tmp", "exports")
 
 def new_event_id() -> str:
     return secrets.token_hex(16)
+
+
+def rehearsal_schedule(opens_at, guest_hours=24):
+    """Return registry fields for a scheduled 24 or 72 hour rehearsal."""
+    _require(guest_hours in (24, 72), "Expected a 24 or 72 hour rehearsal")
+    guest = _utc(opens_at) + timedelta(hours=guest_hours)
+    return dict(opens_at=opens_at, guest_until=guest.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                final_until=(guest + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+
+
+def new_credentials(event_id):
+    _require(_matches("[0-9a-f]{32}", event_id), "Invalid event ID")
+    return dict(id=event_id, VIEW_PIN=secrets.token_urlsafe(16), UPLOAD_PIN=secrets.token_urlsafe(16),
+                ADMIN_PIN=secrets.token_urlsafe(16), SECRET_KEY=secrets.token_hex(32))
+
+
+class MinuteLimit:
+    """Bounded rolling window shared by all clients of this single-worker event."""
+
+    def __init__(self, maximum):
+        self.times = deque(maxlen=maximum)
+
+    def full(self, now):
+        while self.times and self.times[0] <= now - 60:
+            self.times.popleft()
+        return len(self.times) == self.times.maxlen
+
+    def record(self, now):
+        self.times.append(now)
 
 
 def _require(condition, message):
@@ -82,6 +112,14 @@ class Event:
     def data_dir(self):
         return STATE / "events" / self.id
 
+    def period(self, timestamp):
+        now = datetime.fromtimestamp(timestamp, timezone.utc)
+        if self.state != "active" or now >= self.final_until:
+            return "closed"
+        if now < self.opens_at:
+            return "setup"
+        return "live" if now < self.guest_until else "export"
+
 
 def read_event(event_id, uid):
     _require(_matches("[0-9a-f]{32}", event_id), "Invalid event ID")
@@ -122,8 +160,9 @@ def _credentials(event):
     key = data["SECRET_KEY"]
     _require(len(set(pins)) == 3 and _matches("[0-9a-f]{64}", key)
              and len(set(key)) >= 10 and key not in pins, "Expected independent credentials")
-    # Bind even viewer-only sessions to this event across worker restarts.
-    signing_key = hmac.digest(bytes.fromhex(key), event.id.encode(), "sha256").hex()
+    # Rotating any role also invalidates old signed cookies across restarts.
+    scope = "\0".join([event.id, event.hostname, *pins]).encode()
+    signing_key = hmac.digest(bytes.fromhex(key), scope, "sha256").hex()
     return Credentials(*pins, signing_key)
 
 
@@ -191,13 +230,24 @@ class EventStore:
         _check(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == self.uid
                and info.st_dev == self.device and stat.S_IMODE(info.st_mode) == 0o600)
 
-    def check_registry(self):
-        # Recheck the operator record before exporting or removing originals.
+    def check_registry(self, credentials):
+        # A change, suspension or unreadable record closes the running worker.
         try:
             current = read_event(self.event.id, self.uid)
+            _check(current == self.event and _credentials(current) == credentials)
         except ValueError as exc:
-            raise UnsafeStorage("Invalid event registry") from exc
-        _check(current == self.event)
+            raise UnsafeStorage("Invalid event configuration") from exc
+
+    def start_admin_session(self, until, now):
+        # Positive session markers let sign-out revoke a copied cookie even
+        # across restarts. A missing marker always fails closed.
+        for name in self.names("tmp"):
+            match = re.fullmatch(r"admin-([0-9]+)-[0-9a-f]{32}", name)
+            if match and int(match[1]) <= now:
+                self.remove("tmp", name)
+        marker = f"admin-{until}-{secrets.token_hex(16)}"
+        with self.open("tmp", marker, "xb"):
+            return marker
 
     def check_layout(self):
         info = self.root.lstat()
@@ -272,7 +322,7 @@ class EventStore:
             self._stat(fd, name)
             os.unlink(name, dir_fd=fd)
 
-    def publish(self, name, source, caption):
+    def publish(self, name, source, caption, authorize):
         _check(valid_leaf(name))
         staged = secrets.token_hex(16)
         _check(self.info("uploads", name, optional=True) is None)
@@ -282,6 +332,7 @@ class EventStore:
             try:
                 shutil.copyfileobj(source, target)
                 target.flush()
+                authorize()
                 if caption:
                     with self.open("captions", name, "xb") as sidecar:
                         sidecar_created = True
@@ -289,6 +340,7 @@ class EventStore:
                 with self._dir("tmp") as tmp, self._dir("uploads") as uploads:
                     _check(os.path.samestat(self._stat(tmp, staged), os.fstat(target.fileno())))
                     _check(self._stat(uploads, name, optional=True) is None)
+                    authorize()
                     os.rename(staged, name, src_dir_fd=tmp, dst_dir_fd=uploads)
             except Exception:
                 if sidecar_created:
