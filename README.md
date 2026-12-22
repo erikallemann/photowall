@@ -117,6 +117,8 @@ journalctl --user -u photowall -f
 
 ## Hosted events
 
+See the [standalone release rehearsal](docs/standalone-rehearsal.md) for the tested release, synthetic workload and device checklist.
+
 The [single-VPS implementation plan](docs/event-hosting-plan.md) describes the proposed folder per event, branch integration, access controls and release tests. The setup above runs one standalone instance. The [earlier MVP assessment](docs/mvp-assessment.md) and [hosting comparison](docs/mvp03-staging.md) provide background.
 
 ## License
