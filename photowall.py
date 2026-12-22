@@ -566,7 +566,7 @@ def _list_subdirs(rel_base: str = "") -> list[str]:
 # ---------- Routes ----------
 _PRIVATE_VIEW_ENDPOINTS = {"root", "wall", "slideshow", "admin", "enter_pin", "serve_upload", "download_zip"}
 _PRIVATE_ADMIN_ENDPOINTS = {"admin", "admin_sign_out", "download_zip", "delete", "rescan_metadata"}
-_EXPIRING_ENDPOINTS = _PRIVATE_VIEW_ENDPOINTS | {"list_dirs", "list_files"}
+_EXPIRING_ENDPOINTS = _PRIVATE_VIEW_ENDPOINTS | {"list_dirs", "list_files", "upload"}
 _LOCALIZED_PAGES = {"root", "wall", "slideshow", "enter_pin", "admin", "download_zip"}
 
 
@@ -901,6 +901,8 @@ def _save_standalone_upload(photo, stem, ext, caption, expected_format):
         with staged:
             photo.save(staged)
         _validate_upload_image(staged_path, expected_format)
+        if EVENT_EXPIRES_AT is not None and _now() >= EVENT_EXPIRES_AT:
+            abort(410)
         if caption:
             saved_caption = _caption_path(name)
             saved_caption.parent.mkdir(mode=0o700, exist_ok=True)
