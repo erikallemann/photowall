@@ -845,3 +845,33 @@ def test_download_still_requires_view_access(client, monkeypatch):
 def test_download_still_rejects_external_photo_root(client, monkeypatch, tmp_path):
     monkeypatch.setattr(photowall, "PHOTO_DIR", tmp_path / "external")
     assert client.get("/download").status_code == 409
+
+
+@pytest.mark.parametrize("admin_pin", ["", "organizer"])
+@pytest.mark.parametrize("view_pin", ["", "viewer"])
+def test_standalone_viewer_zip_links_and_scripts(client, monkeypatch, admin_pin, view_pin):
+    monkeypatch.setattr(photowall, "ADMIN_PIN", admin_pin)
+    monkeypatch.setattr(photowall, "VIEW_PIN", view_pin)
+    _seed_image("event.jpg")
+    if view_pin:
+        assert client.get("/download").status_code == 403
+        assert 'href="/download"' not in client.get("/wall").text
+    headers = {"X-View-Pin": view_pin} if view_pin else {}
+    for path in ("/", "/wall"):
+        assert 'href="/download"' in client.get(path, headers=headers).text
+    with zipfile.ZipFile(io.BytesIO(client.get("/download", headers=headers).data)) as archive:
+        assert archive.read("event.jpg") == (photowall.UPLOAD_DIR / "event.jpg").read_bytes()
+    if view_pin:
+        client.post("/enter", data={"pin": view_pin})
+        assert client.get("/download").status_code == 200
+
+
+def test_standalone_admin_scripts(client, monkeypatch):
+    monkeypatch.setattr(photowall, "ADMIN_PIN", "organizer")
+    monkeypatch.setattr(photowall, "VIEW_PIN", "viewer")
+    _seed_image("event.jpg")
+    for path, expected in (("/rescan", 200), ("/delete", 204)):
+        payload = {"name": "event.jpg"}
+        assert client.post(path, headers={"X-View-Pin": "viewer"}, json=payload).status_code == 403
+        response = client.post(path, headers={"X-Admin-Pin": "organizer"}, json=payload)
+        assert response.status_code == expected
