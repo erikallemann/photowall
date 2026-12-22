@@ -1,7 +1,7 @@
 const grid = document.getElementById('grid');
 const status = document.getElementById('status');
 const actionStatus = document.getElementById('actionStatus');
-const pinInput = document.getElementById('pin');
+const csrf = document.querySelector('meta[name="admin-csrf"]').content;
 const autoButton = document.getElementById('toggle');
 const cards = new Map();
 const dateFormat = new Intl.DateTimeFormat(uiLanguage, {
@@ -11,30 +11,7 @@ let auto = true;
 let timer;
 let listVersion = 0;
 
-if (pinInput) {
-  const save = document.getElementById('save');
-  try {
-    pinInput.value = localStorage.getItem('pw_admin_pin') || '';
-    save.onclick = () => {
-      try {
-        localStorage.setItem('pw_admin_pin', pinInput.value.trim());
-        actionStatus.textContent = text('Admin PIN saved in this browser.');
-      } catch {
-        actionStatus.textContent = text('This browser could not save the admin PIN.');
-      }
-    };
-  } catch {
-    save.hidden = true;
-  }
-}
-
 async function removePhoto(photo, card, button) {
-  const pin = pinInput.value.trim();
-  if (!pin) {
-    actionStatus.textContent = text('Enter the admin PIN first');
-    pinInput.focus();
-    return;
-  }
   if (!window.confirm(text('Permanently remove this photo from the event?'))) return;
 
   button.disabled = true;
@@ -42,7 +19,7 @@ async function removePhoto(photo, card, button) {
   try {
     const response = await fetch('/delete', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Admin-Pin': pin },
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
       body: JSON.stringify({ name: photo.name }),
     });
     if (response.status === 204 || response.status === 404) {
@@ -51,7 +28,7 @@ async function removePhoto(photo, card, button) {
       actionStatus.textContent = text('Photo removed.');
       load();
     } else if (response.status === 403) {
-      actionStatus.textContent = text('Incorrect PIN');
+      location.reload();
     } else if (response.status === 409) {
       actionStatus.textContent = text('Read-only mode: deletes are disabled');
     } else {
@@ -89,7 +66,7 @@ function makeCard(photo) {
   const time = document.createElement('time');
   time.textContent = dateFormat.format(new Date(photo.ts));
   meta.append(time);
-  if (pinInput) {
+  if (grid.dataset.canRemove === '1') {
     const button = document.createElement('button');
     button.className = 'del';
     button.type = 'button';

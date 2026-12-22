@@ -1,5 +1,6 @@
 <!doctype html>
 <html lang="{{ ui_lang }}" data-default-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="admin-csrf" content="{{ admin_csrf }}">
 <title>{{ t('Admin Photowall') }}</title>
 <script src="{{ url_for('static', filename='theme.js') }}"></script>
 <link rel="stylesheet" href="{{ url_for('static', filename='guest.css') }}">
@@ -12,20 +13,22 @@
     {% include 'guest_navigation.html' %}
   </div>
   <div class="admin-tools">
-    {% if can_remove %}
-    <input id="pin" placeholder="{{ t('Admin PIN') }}" aria-label="{{ t('Admin PIN') }}" type="password" autocomplete="off">
-    <button id="save" type="button">{{ t('Save PIN') }}</button>
-    {% else %}
+    {% if not can_remove %}
     <span class="muted">{{ t('Photo removal is unavailable here.') }}</span>
     {% endif %}
+    {% if show_download %}<a class="button primary" href="{{ url_for('download_zip') }}">{{ t('Download ZIP') }}</a>{% endif %}
     <button id="refresh" type="button">{{ t('Refresh') }}</button>
     <button id="toggle" type="button">{{ t('Auto: On') }}</button>
+    <form method="post" action="{{ url_for('admin_sign_out') }}">
+      <input type="hidden" name="csrf" value="{{ admin_csrf }}">
+      <button type="submit">{{ t('Sign out') }}</button>
+    </form>
   </div>
 </header>
 <main>
   <p id="status" class="muted"></p>
   <p id="actionStatus" role="status"></p>
-  <div id="grid" class="grid"></div>
+  <div id="grid" class="grid" data-can-remove="{{ 1 if can_remove else 0 }}"></div>
 </main>
 {% include 'ui_scripts.html' %}
 <script src="{{ url_for('static', filename='admin.js') }}"></script>

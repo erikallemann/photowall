@@ -13,7 +13,7 @@ Env:
   ALLOW_UPLOAD=1 to re-enable uploads later if desired.
 """
 
-import os, re, json, time, secrets, struct, tempfile, zipfile
+import hmac, os, re, json, time, secrets, struct, tempfile, zipfile
 from datetime import datetime
 from functools import cache
 from pathlib import Path
@@ -95,7 +95,15 @@ except Exception:
     _metadb = {}
 
 app = Flask(__name__, static_folder=str(BASE / "static"))
-app.secret_key = (SECRET_KEY or ADMIN_PIN or UPLOAD_PIN or secrets.token_hex(16))
+app.secret_key = (
+    SECRET_KEY if SECRET_KEY and SECRET_KEY not in {VIEW_PIN, UPLOAD_PIN, ADMIN_PIN}
+    else secrets.token_hex(32)
+)
+app.config.update(
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=os.environ.get("PHOTOWALL_SECURE_COOKIES", "").strip() == "1",
+)
+ADMIN_SESSION_SECONDS = 12 * 60 * 60
 UI_LANGUAGES = {"en", "sv"}
 UI_LANGUAGE_COOKIE = "pw_language"
 DEFAULT_UI_LANGUAGE = os.environ.get("PHOTOWALL_LANGUAGE", "en").strip().lower()
@@ -448,6 +456,7 @@ def _list_subdirs(rel_base: str = "") -> list[str]:
 
 # ---------- Routes ----------
 _PRIVATE_VIEW_ENDPOINTS = {"root", "wall", "slideshow", "admin", "enter_pin", "serve_upload", "download_zip"}
+_PRIVATE_ADMIN_ENDPOINTS = {"admin", "admin_sign_out", "download_zip", "delete", "rescan_metadata"}
 _EXPIRING_ENDPOINTS = _PRIVATE_VIEW_ENDPOINTS | {"list_dirs", "list_files"}
 _LOCALIZED_PAGES = {"root", "wall", "slideshow", "enter_pin", "admin", "download_zip"}
 
@@ -470,6 +479,9 @@ def prevent_private_cache(response):
     if VIEW_PIN and request.endpoint in _PRIVATE_VIEW_ENDPOINTS:
         response.headers["Cache-Control"] = "private, no-store"
         response.vary.update(("Cookie", "X-View-Pin"))
+    if request.endpoint in _PRIVATE_ADMIN_ENDPOINTS:
+        response.headers["Cache-Control"] = "private, no-store"
+        response.vary.update(("Cookie", "X-Admin-Pin"))
     if request.endpoint in _LOCALIZED_PAGES:
         response.headers["Content-Language"] = _ui_language()
         response.vary.add("Cookie")
@@ -482,7 +494,34 @@ def _has_view_access() -> bool:
     # Allow header override for programmatic access
     if request.headers.get("x-view-pin", "") == VIEW_PIN:
         return True
-    return bool(session.get("view_ok"))
+    return bool(session.get("view_ok")) or _has_admin_session()
+
+
+def _admin_pin_matches(candidate: str) -> bool:
+    return bool(ADMIN_PIN) and hmac.compare_digest(ADMIN_PIN.encode(), candidate.encode())
+
+
+def _admin_proof() -> str:
+    return hmac.digest(app.secret_key.encode(), ADMIN_PIN.encode(), "sha256").hex()
+
+
+def _has_admin_session() -> bool:
+    return (
+        bool(ADMIN_PIN)
+        and time.time() < session.get("admin_until", 0)
+        and hmac.compare_digest(session.get("admin_proof", ""), _admin_proof())
+    )
+
+
+def _admin_csrf_matches(candidate: str) -> bool:
+    token = session.get("admin_csrf", "")
+    return bool(token) and hmac.compare_digest(token.encode(), candidate.encode())
+
+
+def _can_write_as_admin() -> bool:
+    return _admin_pin_matches(request.headers.get("X-Admin-Pin", "")) or (
+        _has_admin_session() and _admin_csrf_matches(request.headers.get("X-CSRF-Token", ""))
+    )
 
 
 def _view_redirect_target(target: str) -> str:
@@ -578,12 +617,34 @@ def slideshow():
         return Response(render_template("locked.html"), mimetype="text/html")
     return Response(render_template("slideshow.html"), mimetype="text/html")
 
-@app.get("/admin")
+@app.route("/admin", methods=["GET", "POST"])
 def admin():
-    if not _has_view_access():
-        return Response(render_template("locked.html"), mimetype="text/html")
-    can_remove = bool(ADMIN_PIN) and _photo_store_writable()
-    return Response(render_template("admin.html", can_remove=can_remove), mimetype="text/html")
+    if not ADMIN_PIN:
+        return render_template("admin_locked.html", admin_enabled=False), 403
+    if request.method == "POST":
+        if not _admin_pin_matches(request.form.get("pin", "").strip()):
+            return render_template("admin_locked.html", admin_enabled=True, invalid_pin=True), 403
+        session["admin_proof"] = _admin_proof()
+        session["admin_until"] = int(time.time()) + ADMIN_SESSION_SECONDS
+        session["admin_csrf"] = secrets.token_urlsafe(32)
+        return redirect("/admin", code=303)
+    if not _has_admin_session():
+        return render_template("admin_locked.html", admin_enabled=True)
+    return render_template(
+        "admin.html",
+        can_remove=_photo_store_writable(),
+        show_download=PHOTO_DIR.resolve() == UPLOAD_DIR.resolve(),
+        admin_csrf=session["admin_csrf"],
+    )
+
+
+@app.post("/admin/sign-out")
+def admin_sign_out():
+    if not _has_admin_session() or not _admin_csrf_matches(request.form.get("csrf", "")):
+        abort(403)
+    for key in ("admin_proof", "admin_until", "admin_csrf"):
+        session.pop(key, None)
+    return redirect("/admin", code=303)
 
 @app.get("/dirs")
 def list_dirs():
@@ -751,7 +812,7 @@ def upload():
 
 @app.post("/delete")
 def delete():
-    if not ADMIN_PIN or request.headers.get("x-admin-pin", "") != ADMIN_PIN:
+    if not _can_write_as_admin():
         return ("Forbidden", 403)
     if not _photo_store_writable():
         return ("Read-only mode", 409)
@@ -773,7 +834,7 @@ def delete():
 
 @app.post("/rescan")
 def rescan_metadata():
-    if not ADMIN_PIN or request.headers.get("x-admin-pin", "") != ADMIN_PIN:
+    if not _can_write_as_admin():
         return ("Forbidden", 403)
     count = 0
     dirty = False
@@ -937,7 +998,7 @@ def readiness():
 
 @app.get("/download")
 def download_zip():
-    if not _has_view_access():
+    if not (_has_view_access() or _admin_pin_matches(request.headers.get("X-Admin-Pin", ""))):
         return ("Forbidden", 403)
     if PHOTO_DIR.resolve() != UPLOAD_DIR.resolve():
         return ("ZIP download is only supported for uploads/ in this mode", 409)
