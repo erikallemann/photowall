@@ -97,6 +97,9 @@ if event_deadline:
         raise ValueError("EVENT_EXPIRES_AT must include a timezone")
     EVENT_EXPIRES_AT = deadline.timestamp()
 ALLOW_UPLOAD = os.environ.get("ALLOW_UPLOAD", "0").strip().lower() in {"1","true","yes","on"}
+PUBLIC_UPLOAD_PAGE = os.environ.get("PHOTOWALL_PUBLIC_UPLOAD_PAGE", "0").strip().lower() in {
+    "1", "true", "yes", "on"
+}
 
 # Simple metadata cache so we don't parse EXIF on every request
 METADB_PATH = DATA_DIR / "metadata_index.json"
@@ -273,6 +276,20 @@ def _save_metadb():
         METADB_PATH.write_text(json.dumps(_metadb, ensure_ascii=False), "utf-8")
     except Exception:
         pass
+
+def _caption_path(name: str) -> Path:
+    return DATA_DIR / "captions" / name
+
+
+def _photo_caption(path: Path) -> str:
+    legacy_caption = path.stem.partition("__")[2]
+    if legacy_caption and path.parent.resolve() == UPLOAD_DIR.resolve():
+        try:
+            return _caption_path(path.name).read_bytes().decode("utf-8")
+        except FileNotFoundError:
+            pass
+    return legacy_caption.replace("_", " ").strip()[:80]
+
 
 def _parse_exif_date_to_epoch_ms(s: str) -> Optional[int]:
     """Accept common EXIF/IPTC/XMP date formats and return epoch ms."""
@@ -617,13 +634,16 @@ def enter_pin():
 
 @app.get("/")
 def root():
-    if not _has_view_access():
+    uploads_enabled = _uploads_enabled()
+    can_view = _has_view_access()
+    if not can_view and not (PUBLIC_UPLOAD_PAGE and uploads_enabled):
         html = render_template("locked.html")
         return Response(html, mimetype="text/html")
-    if _uploads_enabled():
+    if uploads_enabled:
         html = render_template(
             "upload_form.html",
             upload_accept=UPLOAD_ACCEPT,
+            show_download=can_view,
             upload_types={ext: UPLOAD_MIME_TYPES[fmt] for ext, fmt in UPLOAD_FORMATS.items()},
             max_upload_bytes=MAX_BYTES,
             upload_pin_required=bool(UPLOAD_PIN),
@@ -777,13 +797,12 @@ def list_files():
                 taken_ms, touched = _get_taken_ms_cached(rel, p)
                 dirty = dirty or touched
 
-            cap = (p.stem.split("__",1)[1].replace("_"," ").strip() if "__" in p.stem else "")[:80]
             items.append({
                 "name": rel,
                 "url": "/uploads/" + quote(rel, safe="/"),
                 "ts": ts_upload,
                 "tk": taken_ms,
-                "cap": cap
+                "cap": _photo_caption(p)
             })
 
     key_name = "tk" if sort_by == "taken" else "ts"
@@ -833,21 +852,31 @@ def upload():
     if photo.mimetype not in ("", "application/octet-stream", *UPLOAD_MIME_TYPES[expected_format]):
         return ("Image content type does not match its filename", 400)
     stem = _slug_re.sub("_", stem)[:60] or "upload"
-    caption = (request.form.get("caption") or "").strip()
-    caption = _slug_re.sub("_", caption)[:40]
+    caption = (request.form.get("caption") or "").strip()[:40]
     if caption:
-        stem = f"{stem}__{caption}"
+        stem = f"{stem}__{_slug_re.sub('_', caption)}"
     name = f"{_now_ms()}-{secrets.token_hex(8)}-{stem}{ext}"
     outp = UPLOAD_DIR / name
     staged = tempfile.NamedTemporaryFile(
         dir=UPLOAD_DIR, prefix=UPLOAD_TEMP_PREFIX, suffix=UPLOAD_TEMP_SUFFIX, delete=False
     )
     staged_path = Path(staged.name)
+    caption_path = None
     try:
         with staged:
             photo.save(staged)
         _validate_upload_image(staged_path, expected_format)
+        if caption:
+            saved_caption = _caption_path(name)
+            saved_caption.parent.mkdir(mode=0o700, exist_ok=True)
+            caption_path = saved_caption
+            caption_path.write_text(caption, encoding="utf-8")
+        # A photo becomes visible only after its caption is saved.
         staged_path.replace(outp)
+    except OSError:
+        if caption_path is not None:
+            caption_path.unlink(missing_ok=True)
+        raise
     finally:
         staged_path.unlink(missing_ok=True)
     try:
@@ -872,7 +901,7 @@ def delete():
         return ("Read-only mode", 409)
     data = request.get_json(force=True, silent=True) or {}
     name = (data.get("name") or "").strip()
-    if not name or "/" in name or ".." in name:
+    if not name or name in {".", ".."} or "\\" in name or Path(name).name != name:
         return ("Bad name", 400)
     p = (UPLOAD_DIR / name)
     if p.is_file() and p.suffix.lower() in ALLOWED:
@@ -883,6 +912,7 @@ def delete():
         finally:
             _metadb.pop(name, None)
             _save_metadb()
+        _caption_path(name).unlink(missing_ok=True)
         return ("", 204)
     return ("Not found", 404)
 
@@ -1039,7 +1069,11 @@ OFFLINE_GALLERY_HTML = """<!doctype html>
 def readiness():
     """Check the storage used by this worker."""
     try:
-        for directory in (DATA_DIR, UPLOAD_DIR):
+        directories = [DATA_DIR, UPLOAD_DIR]
+        captions = DATA_DIR / "captions"
+        if _uploads_enabled() and captions.exists():
+            directories.append(captions)
+        for directory in directories:
             with tempfile.TemporaryFile(dir=directory) as probe:
                 probe.write(b"ready")
                 probe.flush()
@@ -1069,8 +1103,11 @@ def download_zip():
             if p.is_file() and p.suffix.lower() in ALLOWED:
                 # Keep original filename inside the zip
                 zf.write(p, arcname=p.name)
-                caption = (p.stem.split("__", 1)[1].replace("_", " ").strip() if "__" in p.stem else "")[:80]
-                photos.append({"name": p.name, "url": "./" + quote(p.name, safe=""), "caption": caption})
+                photos.append({
+                    "name": p.name,
+                    "url": "./" + quote(p.name, safe=""),
+                    "caption": _photo_caption(p),
+                })
         zf.writestr("index.html", render_template_string(OFFLINE_GALLERY_HTML, photos=photos))
     # Cleanup after send
     @after_this_request

@@ -1,21 +1,42 @@
-{% set current_view = 'projector' if projector else request.endpoint %}
-{% set links = [
-  ('root', url_for('root'), 'Add photos' if can_upload else 'Home'),
-  ('wall', url_for('wall'), 'Photo wall'),
-  ('slideshow', url_for('slideshow'), 'Slideshow'),
-] %}
-{% macro view_link(view, href, label) %}
-  {% set active = current_view == view %}
-  <a class="view-link" href="{{ request.full_path if active and request.query_string else href }}"{% if active %} aria-current="page"{% endif %}>{{ t(label) }}</a>
+{% from 'icons.html' import icon %}
+{% set presenting = projector or request.endpoint == 'slideshow' %}
+{% set on_gallery = request.endpoint == 'wall' and not projector %}
+{% macro modes() %}
+  <a href="{{ request.full_path if projector else url_for('wall', display=1) }}"{% if projector %} aria-current="page"{% endif %}>
+    {{ icon('grid') }} <span>{{ t('Live grid') }}{% if not presenting %}<small>{{ t('The latest 12 photos together') }}</small>{% endif %}</span>
+  </a>
+  <a href="{{ request.full_path if request.query_string and request.endpoint == 'slideshow' else url_for('slideshow') }}"{% if request.endpoint == 'slideshow' %} aria-current="page"{% endif %}>
+    {{ icon('play') }} <span>{{ t('Slideshow') }}{% if not presenting %}<small>{{ t('One photo at a time') }}</small>{% endif %}</span>
+  </a>
 {% endmacro %}
-<nav class="view-nav" aria-label="{{ t('Main') }}"{% if organizer_available %} data-organizer{% endif %}>
-  {% for view, href, label in links %}
-    {{ view_link(view, href, label) }}
-  {% endfor %}
-  <div class="view-nav-display">
-    {{ view_link('projector', url_for('wall', display=1), 'Big screen') }}
-    {% if organizer_available %}
-      {{ view_link('admin', url_for('admin'), 'Organizer') }}
-    {% endif %}
-  </div>
+<nav class="view-nav" aria-label="{{ t('Main') }}">
+  {% if presenting %}
+    <div class="modes" aria-label="{{ t('Present') }}" role="group">{{ modes() }}</div>
+  {% endif %}
+  {% if request.endpoint == 'admin' %}
+    <a class="button" href="{{ url_for('root') }}">{{ t('Home') }}</a>
+  {% endif %}
+  {% if on_gallery and can_upload %}
+    <a class="button primary" aria-label="{{ t('Add photos') }}" href="{{ url_for('root') }}">{{ icon('plus') }} <span>{{ t('Add photos') }}</span></a>
+  {% elif not on_gallery %}
+    <a class="button gallery-link" href="{{ url_for('wall') }}">{{ icon('grid') }} {{ t('Gallery') }}</a>
+  {% endif %}
+  {% if presenting %}
+    <button id="fullscreen" type="button" aria-label="{{ t('Full screen') }}" title="{{ t('Full screen') }}">{{ icon('full') }}</button>
+  {% else %}
+    <details class="menu present">
+      <summary aria-label="{{ t('Present') }}" title="{{ t('Present') }}">{{ icon('screen') }} <span>{{ t('Present') }}</span> {{ icon('down') }}</summary>
+      <div class="menu-panel">{{ modes() }}</div>
+    </details>
+  {% endif %}
+  <details class="menu more">
+    <summary aria-label="{{ t('More') }}" title="{{ t('More') }}">{{ icon('more') }}</summary>
+    <div class="menu-panel">
+      {% include 'appearance_controls.html' %}
+      {% if organizer_available %}
+        <a href="{{ url_for('admin') }}"{% if request.endpoint == 'admin' %} aria-current="page"{% endif %}>{{ t('Organizer') }}</a>
+      {% endif %}
+    </div>
+  </details>
 </nav>
+<script defer src="{{ url_for('static', filename='navigation.js') }}"></script>

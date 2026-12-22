@@ -19,7 +19,7 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
 
 * **Domain**: `example.com` (served by Caddy with TLS, adjust to your domain).
 * **App**: Flask app `photowall.py` running via **Gunicorn** bound to `127.0.0.1:8081` (user-level systemd service), reverse-proxied by **Caddy** on 443.
-* **Data storage**: Local folder `~/photowall/uploads/` with images. Lightweight EXIF cache in `metadata_index.json` at app root.
+* **Data storage**: Local folder `~/photowall/uploads/` with images and a sibling `captions/` folder for upload captions. Lightweight EXIF cache in `metadata_index.json` at app root.
   * When `PHOTO_ROOT` is set, the *browsed* folder becomes the source of images; the app defaults to **read-only** and can scan recursively.
 
 ---
@@ -31,6 +31,7 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
   photowall.py           # Flask app (single file)
   .venv/                 # Python virtualenv
   uploads/               # Image files (source of truth)
+  captions/              # UTF-8 upload captions, keyed by photo filename
   metadata_index.json    # Cache of parsed EXIF/IPTC taken-time
 ```
 
@@ -41,7 +42,7 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
 ### Tech
 
 * Python 3.10+, Flask, Gunicorn, Pillow (PIL) for EXIF/IPTC/XMP parsing.
-* No database; filenames and a small JSON cache suffice.
+* Storage uses local files.
 
 ### Storage & Filenames
 
@@ -49,6 +50,7 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
 
   * `TIMESTAMPMS-randhex-<basename>__optional_caption.ext`
   * Example: `1756651339565-3fcfcd-IMG_9722__hej.jpeg`
+* **Captions** are stored as UTF-8 text files in `captions/`. The filename suffix provides a fallback for older uploads.
 * **Upload time** is extracted from the filename prefix when present, else file mtime.
 * **Taken time** parsed from EXIF/IPTC/XMP via Pillow and cached in `metadata_index.json` (`{"taken_ms": <epoch_ms>}` per filename).
 
@@ -61,7 +63,7 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
 * `GET /list` — JSON listing of images: `[{name,url,ts,tk,cap}]`.
 
   * Query: `limit` (default 200, capped), `sort=upload|taken`, `order=asc|desc` (default desc), optional `before` ms.
-  * `ts` = upload timestamp (ms) when filenames follow the upload convention; otherwise falls back to file mtime. `tk` = taken timestamp (ms, may be null). `cap` = caption from filename if present.
+  * `ts` = upload timestamp (ms) when filenames follow the upload convention; otherwise falls back to file mtime. `tk` = taken timestamp (ms, may be null). `cap` = saved caption or the older caption from the filename.
 * `POST /upload` — **Disabled by default**; returns `403` unless `ALLOW_UPLOAD=1` set.
 
   * When enabled, send one `file` and an optional `caption` as multipart form data. Include `X-Upload-Pin` if `UPLOAD_PIN` is configured. Uploads require a writable local `uploads/` library.
@@ -69,22 +71,23 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
   * Pillow verifies and fully decodes JPEG (`.jpg` or `.jpeg`), PNG, GIF and WebP. The filename extension must match the decoded format. A supplied part media type must also match, with `application/octet-stream` accepted as a generic label. The limits are 25 million canvas pixels per frame, 100 frames and 60 million canvas pixels summed across frames.
   * Some phone JPEGs contain an embedded auxiliary image. Photowall validates each picture when Pillow reports a multi-picture JPEG and keeps the original bytes. Export RAW/DNG selections as JPEG before uploading.
   * Invalid images return `400` and exceeded limits return `413`. Validated originals are published atomically in `uploads/` and return `201 OK`. The app removes staging files when a request fails.
-* `POST /delete` — Delete one file. Header `X-Admin-Pin: <pin>` must match `ADMIN_PIN`. Returns `204` on success.
-* `POST /rescan` — Re-parse EXIF for all images. Header `X-Admin-Pin` required.
-* `GET /download` — Viewers and organizers can export. Scripts may use `X-View-Pin` or `X-Admin-Pin`. Creates a ZIP of uploaded images plus a self-contained `index.html` gallery and streams it (temp file cleaned up after send). Extract the ZIP and open `index.html` locally for thumbnails, filename captions, keyboard navigation, slideshow, and full-screen viewing where supported. No network connection or server is needed. Original image bytes and filenames are preserved; no embedded metadata is written. The extracted gallery has no PIN gate. Disabled when browsing an external `PHOTO_ROOT`.
+* `POST /delete` — Delete one file. Use an organizer session with a CSRF token or send `X-Admin-Pin`. Returns `204` on success.
+* `POST /rescan` — Re-parse EXIF for all images. Uses the same authorization as deletion.
+* `GET /download` — Viewers and organizers can export. Scripts may use `X-View-Pin` or `X-Admin-Pin`. Creates a ZIP of uploaded images plus a self-contained `index.html` gallery and streams it (temp file cleaned up after send). Extract the ZIP and open `index.html` locally for thumbnails, upload captions, keyboard navigation, slideshow, and full-screen viewing where supported. No network connection or server is needed. Original image bytes and filenames are preserved; no embedded metadata is written. The extracted gallery has no PIN gate. Disabled when browsing an external `PHOTO_ROOT`.
 * `GET /uploads/<filename>` — Serves the original photo subject to viewer access. Wall and big-screen tiles request `size=tile` for a JPEG preview up to 640 pixels per side. Animation, transparency, and files without a smaller preview use the original. The process caches up to 64 preview results in memory. Preview and PIN-protected responses use `private, no-store`. The slideshow uses the original URL. The wall photo viewer shows the preview while loading the original, then keeps up to four recently opened originals in the tab.
 
 ### Sorting Logic
 
 * UI options: **Uppladdad** (upload time) and **Tagen** (EXIF/IPTC taken time). Order asc/desc.
-* If `tk` is missing, fallback to `ts` for consistent ordering.
+* If `tk` is missing, the wall uses `ts` and labels the timestamp as uploaded.
 
 ### Wall UI
 
-* **Layouts**: `Kolumner` (CSS columns masonry) and `Raster` (responsive vertical grid with `auto-fill` and `minmax`).
-* **Uniform tiles** toggle: set fixed 4:3 crop using CSS `aspect-ratio` on images.
+* **Layouts**: Grid (default) orders photos left to right across each row. The column layout orders photos top to bottom.
+* **Uniform tiles** uses a 4:3 preview crop. Cropping is off by default. Use `tiles=1` or save a preference to enable it. Open a photo to see the full frame and timestamp.
 * **Lightbox**: tap/click to open; arrow keys or swipe left/right to navigate; swipe down or Esc to close; prevents background scroll whilst open.
-* **Auto-refresh** list every 15 s (no-store fetch).
+* **Auto-refresh** checks the list every 15 s. The filesystem scan cache (default `PHOTO_SCAN_TTL=30`) can delay the appearance of new uploads.
+* **Present** groups the live grid (`/wall?display=1`, latest 12 uploads) and slideshow (`/slideshow`). Both have a switch between modes and a link back to the gallery.
 
 ### Slideshow UI
 
@@ -101,14 +104,16 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
 
 * **PINs via env**: `UPLOAD_PIN` and `ADMIN_PIN`.
 * **Uploads disabled** by default using `ALLOW_UPLOAD` flag. Return 403 when off.
-* File type allowlist and size cap. Captions sanitized into filenames.
+* File type allowlist and size cap. Filenames use sanitized caption text. The gallery reads the full saved caption where available.
 * Optional: image downscale and EXIF stripping (snippet suggested but not always enabled).
 
 ---
 
 ## 5) Environment Variables
 
-* `UPLOAD_PIN` — required header `X-Upload-Pin` on `/upload` (only if uploads are enabled).
+* `UPLOAD_PIN` — when set, use `X-Upload-Pin` on the first successful upload. The browser then sends its session cookie and `X-Upload-CSRF-Token`. Scripts can continue sending the PIN.
+* `PHOTOWALL_PUBLIC_UPLOAD_PAGE=1` — allow the upload form before viewer sign-in when uploads are enabled. All other gates still apply.
+* `PHOTOWALL_LANGUAGE` — default to English (`en`) or Swedish (`sv`).
 * `ADMIN_PIN` — organizer sign-in PIN, also accepted as `X-Admin-Pin` on `/delete`, `/rescan`, and `/download`.
 * `ALLOW_UPLOAD` — set to `1/true` to enable uploads; otherwise `/upload` returns 403.
 * `PHOTO_ROOT` — optional folder to browse instead of `uploads/` (supports absolute paths like `/mnt/...`). Defaults to recursive scanning and read-only when set.
@@ -232,7 +237,7 @@ sudo systemctl reload caddy
 ## 11) Known Behaviors & Notes
 
 * **Sorting**: If EXIF "taken" time is missing, UI falls back to upload time.
-* **Layouts**: `Kolumner` are CSS columns (masonry). `Raster` is responsive vertical grid without horizontal scroll; both support "Uniform tiles".
+* **Layouts**: Both the row-ordered grid and the column layout support "Uniform tiles".
 * **Lightbox**: Prevents background scroll by fixing body position; supports swipe and keyboard.
 * **Slideshow**: Periodically refreshes list and integrates new images; supports shuffle and interval control.
 * **Uploads disabled**: `/upload` returns 403 unless `ALLOW_UPLOAD=1`.
@@ -252,9 +257,8 @@ sudo systemctl reload caddy
 
 ## 13) Recovery & Backup
 
-* **Data to keep**: `uploads/` and `metadata_index.json` (can be rebuilt, but cache saves CPU).
-* **Backup**: simple rsync/zip of `~/photowall/uploads/`.
-* **Restore**: copy images back, run `/rescan` to rebuild taken-time cache.
+* **Data to keep**: Back up `uploads/` and `captions/` together. Keep `metadata_index.json` to avoid rebuilding the taken-time cache.
+* **Restore**: Copy the photo and caption directories back into the app's data directory. Run `/rescan` if the taken-time cache needs rebuilding.
 
 ---
 

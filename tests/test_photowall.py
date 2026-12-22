@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 import zlib
-from html import unescape
+from html import escape, unescape
 from html.parser import HTMLParser
 from http.client import HTTPConnection
 from pathlib import Path
@@ -69,35 +69,44 @@ def test_home_wall_and_slideshow_render(client):
     assert client.get("/slideshow").status_code == 200
 
 
-@pytest.mark.parametrize(
-    ("path", "current"),
-    [
-        ("/", 0),
-        ("/wall?sort=taken&order=asc", 1),
-        ("/slideshow?interval=8", 2),
-        ("/wall?display=1", 3),
-        ("/admin", 4),
-    ],
-)
-def test_guest_views_share_navigation_order_and_current_link(client, monkeypatch, path, current):
+@pytest.mark.parametrize("path", ["/", "/wall?sort=taken&order=asc", "/admin"])
+def test_guest_navigation_groups_presentation_modes_and_organizer(client, monkeypatch, path):
     monkeypatch.setattr(photowall, "ALLOW_UPLOAD", True)
     monkeypatch.setattr(photowall, "DEFAULT_UI_LANGUAGE", "en")
     if path == "/admin":
         client.post("/admin", data={"pin": "moderator"})
     html = client.get(path).get_data(as_text=True)
-    nav = re.search(r'<nav class="view-nav"[^>]*>(.*?)</nav>', html, re.DOTALL)
-    assert nav
-    links = re.findall(r'<a class="view-link" href="([^"]+)"([^>]*)>([^<]+)</a>', nav.group(1))
-    assert [label for _, _, label in links] == ["Add photos", "Photo wall", "Slideshow", "Big screen", "Organizer"]
-    destinations = ["/", "/wall", "/slideshow", "/wall?display=1", "/admin"]
-    destinations[current] = path
-    assert [unescape(href) for href, _, _ in links] == destinations
-    assert [index for index, (_, attrs, _) in enumerate(links) if 'aria-current="page"' in attrs] == [current]
+    nav = re.search(r'<nav class="view-nav"[^>]*>(.*?)</nav>', html, re.DOTALL).group(1)
+    if path.startswith("/wall"):
+        assert 'aria-label="Add photos" href="/"' in nav
+    else:
+        assert 'href="/wall"' in nav
+    present = re.search(r'<details class="menu present">(.*?)</details>', nav, re.DOTALL).group(1)
+    assert 'href="/wall?display=1"' in present and "The latest 12 photos together" in present
+    assert 'href="/slideshow"' in present and "One photo at a time" in present
+    more = re.search(r'<details class="menu more">(.*?)</details>', nav, re.DOTALL).group(1)
+    assert 'href="/admin"' in more
+    assert "data-theme-toggle" in more and 'action="/language' in more
+    assert ('href="/admin" aria-current="page"' in more) == (path == "/admin")
 
 
-def test_closed_uploads_use_home_in_guest_navigation(client):
-    html = client.get("/").get_data(as_text=True)
-    assert 'href="/" aria-current="page">Home</a>' in html
+@pytest.mark.parametrize("path", ["/slideshow?interval=8&shuffle=1", "/wall?display=1"])
+def test_presentation_switch_preserves_current_view_and_settings(client, path):
+    html = client.get(path).get_data(as_text=True)
+    modes = re.search(r'<div class="modes"[^>]*>(.*?)</div>', html, re.DOTALL).group(1)
+    assert modes.count('aria-current="page"') == 1
+    assert f'href="{path}" aria-current="page"' in unescape(modes)
+    other = "/slideshow" if path.startswith("/wall") else "/wall?display=1"
+    assert f'href="{other}"' in modes
+    assert 'href="/wall"' in html
+    assert html.count('id="fullscreen"') == 1
+
+
+def test_closed_uploads_keep_gallery_navigation_without_upload_action(client):
+    assert 'href="/wall"' in client.get("/").get_data(as_text=True)
+    wall = client.get("/wall").get_data(as_text=True)
+    assert 'aria-label="Add photos"' not in wall
+    assert 'class="wordmark" href="/"' in wall
 
 
 @pytest.mark.parametrize(
@@ -135,7 +144,7 @@ def test_language_toggle_preserves_display_query_and_view_access(client, monkeyp
     assert switched.vary == {"Cookie", "X-View-Pin"}
     assert switched.headers["Cache-Control"] == "private, no-store"
     assert '<html lang="sv">' in switched.get_data(as_text=True)
-    assert "Fotoväggen är låst." in switched.get_data(as_text=True)
+    assert "Privat galleri" in switched.get_data(as_text=True)
     assert client.get("/list").status_code == 403
 
     client.post("/enter", data={"pin": "viewer"})
@@ -265,6 +274,11 @@ def test_readiness_probes_event_storage(client, monkeypatch, tmp_path):
     unavailable = client.get("/readyz")
     assert unavailable.status_code == 503
     assert unavailable.headers["Cache-Control"] == "no-store"
+
+
+def test_readiness_checks_existing_caption_storage(upload_client, tmp_path):
+    (tmp_path / "captions").write_text("not a directory")
+    assert upload_client.get("/readyz").status_code == 503
 
 
 def test_public_photo_keeps_immutable_cache(client):
@@ -404,7 +418,7 @@ def test_viewer_access_ends_at_event_deadline(client, monkeypatch):
     ("path", "title", "css_path"),
     [
         ("/", "Upload Photos", "/static/upload_disabled.css"),
-        ("/wall", "Photo Wall", "/static/wall.css"),
+        ("/wall", "Gallery", "/static/wall.css"),
         ("/slideshow", "Slideshow", "/static/slideshow.css"),
         ("/admin", "Admin Photowall", "/static/admin.css"),
     ],
@@ -535,7 +549,7 @@ def test_locked_view_page_links_locked_css(client, monkeypatch):
 
     assert response.status_code == 200
     html = response.get_data(as_text=True)
-    assert "The wall is locked." in html
+    assert "Private gallery" in html
     assert 'href="/static/locked.css"' in html
 
 
@@ -639,6 +653,25 @@ def _assert_no_upload(client):
 def test_uploads_are_disabled_by_default(client):
     assert _upload_photo(client, _small_jpeg_bytes()).status_code == 403
     _assert_no_upload(client)
+
+
+def test_public_upload_page_keeps_gallery_locked(upload_client, monkeypatch):
+    monkeypatch.setattr(photowall, "VIEW_PIN", "viewer")
+    monkeypatch.setattr(photowall, "PUBLIC_UPLOAD_PAGE", False)
+    assert 'id="uploadForm"' not in upload_client.get("/").get_data(as_text=True)
+
+    monkeypatch.setattr(photowall, "PUBLIC_UPLOAD_PAGE", True)
+    assert 'id="uploadForm"' in upload_client.get("/").get_data(as_text=True)
+    assert 'href="/download"' not in upload_client.get("/").text
+    assert upload_client.get("/download").status_code == 403
+    monkeypatch.setattr(photowall, "UPLOAD_PIN", "uploader")
+    assert _upload_photo(upload_client, _small_jpeg_bytes()).status_code == 403
+    headers = {"X-Upload-Pin": "uploader"}
+    assert _upload_photo(upload_client, _small_jpeg_bytes(), headers=headers).status_code == 201
+    assert upload_client.get("/list").status_code == 403
+
+    monkeypatch.setattr(photowall, "ALLOW_UPLOAD", False)
+    assert 'id="uploadForm"' not in upload_client.get("/").get_data(as_text=True)
 
 
 @pytest.mark.parametrize("external_library", [False, True])
@@ -1031,12 +1064,50 @@ def test_download_returns_zip_for_default_uploads_folder(client):
         assert zf.read("1700000000000-abcdef-party.jpg") == _small_jpeg_bytes()
 
 
+@pytest.mark.parametrize("caption", ["  Räksmörgås_你好 👩🏽‍🤝‍👩🏼 & <3  ", "😀" * 41, "Här... 📷"])
+def test_upload_preserves_unicode_caption_in_list_and_zip(upload_client, monkeypatch, caption):
+    photo = _small_jpeg_bytes()
+    expected = caption.strip()[:40]
+    monkeypatch.setattr(photowall, "ADMIN_PIN", "moderator")
+    admin_headers = {"X-Admin-Pin": "moderator"}
+    assert _upload_photo(upload_client, photo, caption=caption).status_code == 201
+
+    monkeypatch.setattr(photowall, "_metadb", {})
+    item, = upload_client.get("/list?sort=taken").get_json()["items"]
+    assert item["cap"] == expected
+    assert upload_client.get(item["url"]).data == photo
+
+    response = upload_client.get("/download", headers=admin_headers)
+    with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+        assert set(archive.namelist()) == {item["name"], "index.html"}
+        assert archive.read(item["name"]) == photo
+        assert f"<figcaption>{escape(expected)}</figcaption>" in archive.read("index.html").decode("utf-8")
+
+    assert upload_client.post("/delete", json={"name": item["name"]}, headers=admin_headers).status_code == 204
+    assert not list((photowall.DATA_DIR / "captions").iterdir())
+
+
+def test_upload_removes_caption_if_photo_publication_fails(upload_client, monkeypatch):
+    caption_dir = photowall.DATA_DIR / "captions"
+
+    def fail_publish(path, target):
+        assert len(list(caption_dir.iterdir())) == 1
+        raise OSError("Could not publish test photo")
+
+    monkeypatch.setattr(Path, "replace", fail_publish)
+    with pytest.raises(OSError, match="Could not publish test photo"):
+        _upload_photo(upload_client, _small_jpeg_bytes(), caption="Räksmörgås 📷")
+    assert not list(caption_dir.iterdir())
+    assert not list(photowall.UPLOAD_DIR.iterdir())
+
+
 def test_download_gallery_has_local_links_and_escaped_captions(client):
     names = [
         '1700000000000-abcdef-party__Hello_&_"friends".jpg',
         'special #?% café.png',
         'photo__<img_src=x_onerror=alert(1)>.gif',
         'javascript:photo.webp',
+        "a" * 243 + "__legacy.jpg",
     ]
     for name in names:
         _seed_image(name)
@@ -1106,6 +1177,8 @@ def test_standalone_viewer_zip_links_and_scripts(client, monkeypatch, admin_pin,
     headers = {"X-View-Pin": view_pin} if view_pin else {}
     for path in ("/", "/wall"):
         assert 'href="/download"' in client.get(path, headers=headers).text
+    monkeypatch.setattr(photowall, "ALLOW_UPLOAD", True)
+    assert 'href="/download"' in client.get("/", headers=headers).text
     with zipfile.ZipFile(io.BytesIO(client.get("/download", headers=headers).data)) as archive:
         assert archive.read("event.jpg") == (photowall.UPLOAD_DIR / "event.jpg").read_bytes()
     if view_pin:
@@ -1122,3 +1195,31 @@ def test_standalone_admin_scripts(client, monkeypatch):
         assert client.post(path, headers={"X-View-Pin": "viewer"}, json=payload).status_code == 403
         response = client.post(path, headers={"X-Admin-Pin": "organizer"}, json=payload)
         assert response.status_code == expected
+
+
+def test_library_folders_remain_read_only_and_use_filename_captions(client, tmp_path, monkeypatch):
+    root = tmp_path / "library"
+    album = root / "Album A"
+    album.mkdir(parents=True)
+    name = "test__Old_caption.jpg"
+    (album / name).write_bytes(_small_jpeg_bytes())
+    (root / "second.jpg").write_bytes(_small_jpeg_bytes())
+    (tmp_path / "captions").mkdir()
+    (tmp_path / "captions" / name).write_text("different upload", encoding="utf-8")
+    monkeypatch.setattr(photowall, "PHOTO_DIR", root)
+    monkeypatch.setattr(photowall, "PHOTO_RECURSIVE", True)
+    monkeypatch.setattr(photowall, "PHOTO_READONLY", True)
+    monkeypatch.setattr(photowall, "ALLOW_UPLOAD", True)
+
+    assert client.get("/dirs").json["dirs"] == ["Album A"]
+    assert len(client.get("/list").json["items"]) == 2
+    listing = client.get("/list?dirs=Album%20A&sort=taken").json
+    assert listing["readonly"]
+    item, = listing["items"]
+    assert item["cap"] == "Old caption"
+    assert client.get(item["url"] + "?size=tile").data == _small_jpeg_bytes()
+    assert 'id="uploadForm"' not in client.get("/").text
+    assert 'href="/download"' not in client.get("/wall").text
+    assert client.get("/download", headers=ADMIN_HEADERS).status_code == 409
+    assert client.post("/delete", json={"name": "second.jpg"}, headers=ADMIN_HEADERS).status_code == 409
+    assert (root / "second.jpg").exists()

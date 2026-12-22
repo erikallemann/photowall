@@ -12,6 +12,7 @@ venv/
 
 # Runtime state
 uploads/
+/captions/
 metadata_index.json
 *.sqlite3
 *.db

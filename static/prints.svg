@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 204" fill="none">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#f58678"/><stop offset="1" stop-color="#ffe2a6"/>
+    </linearGradient>
+    <linearGradient id="lake" x2="0" y2="1">
+      <stop stop-color="#81b5b4"/><stop offset="1" stop-color="#236174"/>
+    </linearGradient>
+    <clipPath id="frame"><path d="M0 0h116v116H0z"/></clipPath>
+    <g id="print" fill="#fffdf7" stroke="#54311d" stroke-opacity=".09">
+      <rect x="-9" y="-9" width="134" height="154" rx="3"/>
+    </g>
+    <path id="star" d="M0-15Q1 0 12 0Q1 1 0 15Q-1 1-12 0Q-1 0 0-15" fill="#f36440"/>
+    <g id="flower">
+      <path d="M0 0C-52 17-44-31-13-15C-28-57 22-48 12-15C42-33 53 6 15 8C44 34 1 51-4 18C-26 50-52 15 0 0" fill="#f84b30"/>
+      <circle r="10" fill="#ffcc58"/><circle r="5" fill="#4a231e"/>
+    </g>
+    <filter id="shade" x="-35%" y="-30%" width="180%" height="180%">
+      <feDropShadow dx="1" dy="5" stdDeviation="5" flood-color="#502611" flood-opacity=".18"/>
+    </filter>
+  </defs>
+  <g transform="translate(49 35) rotate(-16 58 65)" filter="url(#shade)">
+    <use href="#print"/>
+    <g clip-path="url(#frame)">
+      <path fill="#f9b9ba" d="M0 0h116v116H0z"/>
+      <path d="M24 128C41 97 23 68 39 35M47 132Q46 87 85 60" stroke="#436046" stroke-width="4"/>
+      <path d="M31 93Q4 86 5 61Q26 61 31 93M36 116Q25 103-6 101Q3 129 36 116M48 113Q63 84 89 91Q78 111 48 113" fill="#436046"/>
+      <use href="#flower" transform="translate(39 34) rotate(-16) scale(.8)"/>
+      <use href="#flower" transform="translate(88 52) scale(.66)"/>
+    </g>
+  </g>
+  <g transform="translate(196 34) rotate(15 58 65)" filter="url(#shade)">
+    <use href="#print"/>
+    <g clip-path="url(#frame)">
+      <path fill="#9dcfdd" d="M0 0h116v116H0z"/>
+      <path d="M17 76 63 17l26 32 16-11 19 29v48H2" fill="#507788"/>
+      <path d="m43 43 20-26 26 32-19-14-4 5-9-6-4 6" fill="#fff6e2"/>
+      <path d="M0 88Q73 84 116 49v70H0" fill="#83a171"/>
+      <path d="M0 75Q85 81 123 119H0" fill="#395d4e"/>
+      <path d="M61 79v-16l12-10 12 10v16" fill="#c93523"/>
+      <path d="m58 65 15-13 15 13" stroke="#fff9de" stroke-width="3"/>
+      <path d="M70 69h6v10h-6z" fill="#572b2d"/>
+      <path d="m90 88 10-53 11 53m-32 19 13-38 12 38" fill="#203f39"/>
+    </g>
+  </g>
+  <g transform="translate(120 31) rotate(-3 58 65)" filter="url(#shade)">
+    <use href="#print"/>
+    <g clip-path="url(#frame)">
+      <path fill="url(#sky)" d="M0 0h116v72H0z"/>
+      <circle cx="61" cy="50" r="22" fill="#fff4c4"/>
+      <path d="M0 42q22 0 55 21l28-7 33-14v33H0" fill="#d68572"/>
+      <path fill="url(#lake)" d="M0 63h116v54H0z"/>
+      <path d="M0 50Q18 49 45 68H0M116 54Q89 55 72 66h44" fill="#425e62"/>
+      <path d="M0 60Q21 60 34 73H0M116 59Q100 58 84 70h32" fill="#263e46"/>
+      <path d="M45 64h31m-24 3h16m-12 3h9m-17 3h24m-17 4h7m-2 4h10m-21 4h15m-4 5h5m-8 6h7" stroke="#ffe8b1" stroke-width="1.5" stroke-linecap="round"/>
+      <path d="m23 89 7 6h17l5-6" fill="#512f2d"/>
+      <path d="M37 87V62L25 87m15 0V70l10 17" fill="#fff7df"/>
+      <path d="M76 22q6 0 8 4 1-5 7-6M66 15q4 0 5 3 2-4 5-4" stroke="#533736" stroke-width="1.7" stroke-linecap="round"/>
+    </g>
+  </g>
+  <use href="#star" x="35" y="34"/><use href="#star" x="330" y="141"/>
+  <use href="#star" transform="translate(311 160) scale(.55)"/>
+  <circle cx="49" cy="18" r="3" fill="#eaa134"/><circle cx="323" cy="49" r="4" fill="#eaa134"/>
+</svg>

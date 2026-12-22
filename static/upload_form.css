@@ -1,45 +1,75 @@
-main { width: min(100%, 39rem); margin-inline: auto; padding: 0 1rem 2rem; }
+main {
+  width: min(100%, 32rem);
+  margin-inline: auto;
+  padding: clamp(2.5rem, 14vh, 10rem) 1.25rem 3rem;
+  text-align: center;
+}
 h1 {
-  margin: 1.6rem 0 1.1rem;
-  font: 500 clamp(2.5rem, 8vw, 4rem)/1 var(--display-font);
-  letter-spacing: -.055em;
+  margin: 0;
+  font: 500 clamp(2.5rem, 8vw, 3.65rem)/1.07 var(--display-font);
+  letter-spacing: -.05em;
+  text-wrap: balance;
 }
-#uploadForm {
-  display: grid;
-  gap: 1.05rem;
-  padding: clamp(1rem, 4vw, 1.65rem);
-  border: 1px solid var(--line);
-  border-radius: 1.1rem;
-  background: var(--surface);
-  box-shadow: 0 14px 32px var(--shadow);
+#prints {
+  display: flex;
+  justify-content: center;
+  height: clamp(8rem, 40vw, 12rem);
+  background: url(prints.svg) center / contain no-repeat;
 }
-label { display: grid; gap: .38rem; font-size: .91rem; font-weight: 620; }
-label .muted { font-size: .78rem; font-weight: 400; }
-input:not([type="checkbox"]) { min-width: 0; width: 100%; font-size: 1rem; font-weight: 400; }
-input[type="file"] { padding: .42rem; border-style: dashed; }
-input::file-selector-button {
-  min-height: 37px;
-  margin-right: .55rem;
-  padding: .25rem .65rem;
-  border: 0;
-  border-radius: .45rem;
-  background: var(--tint);
-  color: var(--accent);
+#uploadForm { display: grid; gap: 1.45rem; }
+#uploadForm [aria-live]:has([hidden]) { display: none; }
+.picker .button {
+  position: relative;
+  overflow: hidden;
+  padding: .85rem 2rem;
+  font-size: 1.05rem;
   cursor: pointer;
-  font: inherit;
 }
-#status { font-size: .85rem; }
-#status:empty { display: none; }
-#status.error { color: var(--error); }
-#status.ok { color: var(--accent); }
-.upload-issues {
-  margin: -.6rem 0 0;
-  padding-inline-start: 1.2rem;
-  color: var(--error);
-  font-size: .85rem;
-  overflow-wrap: anywhere;
+.picker .button:focus-within { outline: 3px solid var(--focus); outline-offset: 3px; }
+#file { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+#file::file-selector-button { cursor: pointer; }
+#photo-formats { margin: .85rem 0 0; font-size: .83rem; }
+.browse {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  margin-top: 1.3rem;
+  min-height: 44px;
+  color: var(--ink);
+  text-decoration: none;
+  font-size: .95rem;
+  font-weight: 600;
 }
+.browse + .browse { margin-inline-start: 1rem; }
+.browse:hover { text-decoration: underline; text-underline-offset: .25em; }
+.browse span { font-size: 1.3rem; }
+main:has(#prints img) { padding-top: 2rem; }
+#prints:has(img) { background: none; height: 6rem; }
+#prints img {
+  background: var(--photo-mat);
+  object-fit: cover;
+  width: 5.5rem;
+  border: .3rem solid white;
+  border-bottom-width: .8rem;
+  box-shadow: 0 .25rem .75rem var(--shadow);
+  transform: rotate(-6deg);
+}
+#prints img + img { margin-left: -1rem; transform: rotate(6deg); }
+#prints img:nth-child(3) { transform: rotate(-3deg); }
+#uploadForm:has(#prints img) { gap: .75rem; }
+#prints:has(img) ~ h1 { font-size: 2.25rem; }
+#prints:has(img) ~ .picker .button { background: var(--tint); color: var(--ink); padding: .5rem 1rem; font-size: .94rem; }
+#prints:has(img) ~ .picker #photo-formats { display: none; }
+#uploadFields { display: grid; gap: 1rem; text-align: left; }
+#uploadFields label { display: grid; gap: .38rem; font-size: .91rem; font-weight: 600; }
+#uploadFields input { min-width: 0; width: 100%; font-size: 1rem; font-weight: 400; }
+#uploadSubmit { min-height: 50px; font-size: 1rem; }
+#uploadSubmit:disabled { opacity: .7; cursor: progress; }
+#status:empty, #status:not(.ok) + .success-note,
+#uploadForm:has(#uploadPinField[hidden]) #photo-formats span { display: none; }
+#photo-formats span { display: block; margin-top: .2rem; }
+.success-note { margin: -1rem 0 0; font-size: .9rem; }
+#status.error, .upload-issues { color: var(--error); }
+#status.ok { color: var(--accent); font-weight: 600; }
+.upload-issues { text-align: left; margin: 0; padding-inline-start: 1.2rem; font-size: .9rem; overflow-wrap: anywhere; }
 .upload-issues li + li { margin-top: .3rem; }
-#selectionIssues { margin-top: .5rem; }
-#uploadSubmit:disabled { opacity: .7; cursor: default; }
-.archive { display: inline-block; margin-top: 1rem; font-size: .85rem; }
