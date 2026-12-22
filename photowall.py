@@ -62,6 +62,13 @@ MAX_FRAME_PIXELS = 25_000_000
 MAX_FRAMES = 100
 MAX_TOTAL_PIXELS = 60_000_000
 UPLOAD_FORMATS = {".jpg": "JPEG", ".jpeg": "JPEG", ".png": "PNG", ".gif": "GIF", ".webp": "WEBP"}
+UPLOAD_MIME_TYPES = {
+    "JPEG": ("image/jpeg", "image/jpg", "image/pjpeg"),
+    "PNG": ("image/png", "image/x-png"),
+    "GIF": ("image/gif",),
+    "WEBP": ("image/webp",),
+}
+UPLOAD_ACCEPT = ",".join([types[0] for types in UPLOAD_MIME_TYPES.values()] + list(UPLOAD_FORMATS))
 ALLOWED = set(UPLOAD_FORMATS)
 UPLOAD_TEMP_PREFIX = ".photowall-upload-"
 UPLOAD_TEMP_SUFFIX = ".tmp"
@@ -216,7 +223,10 @@ def _validate_upload_image(path: Path, expected_format: str) -> None:
         try:
             gif_frames = _gif_frame_count(source) if expected_format == "GIF" else None
             with Image.open(source, formats=[expected_format]) as image:
-                if image.format != expected_format:
+                # Pillow identifies JPEGs with an MP Index as MPO. A phone
+                # photo can contain a smaller auxiliary image in that index.
+                jpeg_with_auxiliary = expected_format == "JPEG" and image.format == "MPO"
+                if image.format != expected_format and not jpeg_with_auxiliary:
                     raise BadRequest("Image format does not match its filename")
                 frames = gif_frames if gif_frames is not None else getattr(image, "n_frames", 1)
                 pixels = image.width * image.height
@@ -224,7 +234,7 @@ def _validate_upload_image(path: Path, expected_format: str) -> None:
                     raise RequestEntityTooLarge("Image frame exceeds the pixel limit")
                 if frames > MAX_FRAMES:
                     raise RequestEntityTooLarge("Image exceeds the frame limit")
-                if frames * pixels > MAX_TOTAL_PIXELS:
+                if not jpeg_with_auxiliary and frames * pixels > MAX_TOTAL_PIXELS:
                     raise RequestEntityTooLarge("Image exceeds the total pixel limit")
                 image.verify()
                 if expected_format == "PNG":
@@ -233,8 +243,16 @@ def _validate_upload_image(path: Path, expected_format: str) -> None:
 
             # verify() checks container integrity. Reopen to decode each frame.
             with Image.open(source, formats=[expected_format]) as image:
+                total_pixels = 0
                 for frame in range(frames):
                     image.seek(frame)
+                    if jpeg_with_auxiliary:
+                        frame_pixels = image.width * image.height
+                        if frame_pixels > MAX_FRAME_PIXELS:
+                            raise RequestEntityTooLarge("Image frame exceeds the pixel limit")
+                        total_pixels += frame_pixels
+                        if total_pixels > MAX_TOTAL_PIXELS:
+                            raise RequestEntityTooLarge("Image exceeds the total pixel limit")
                     image.load()
         except Image.DecompressionBombError as exc:
             raise RequestEntityTooLarge("Image frame exceeds the pixel limit") from exc
@@ -482,6 +500,9 @@ def prevent_private_cache(response):
     if request.endpoint in _PRIVATE_ADMIN_ENDPOINTS:
         response.headers["Cache-Control"] = "private, no-store"
         response.vary.update(("Cookie", "X-Admin-Pin"))
+    if UPLOAD_PIN and request.endpoint == "root":
+        response.headers["Cache-Control"] = "private, no-store"
+        response.vary.add("Cookie")
     if request.endpoint in _LOCALIZED_PAGES:
         response.headers["Content-Language"] = _ui_language()
         response.vary.add("Cookie")
@@ -522,6 +543,17 @@ def _can_write_as_admin() -> bool:
     return _admin_pin_matches(request.headers.get("X-Admin-Pin", "")) or (
         _has_admin_session() and _admin_csrf_matches(request.headers.get("X-CSRF-Token", ""))
     )
+
+
+def _upload_proof() -> str:
+    message = b"photowall upload pin\0" + UPLOAD_PIN.encode()
+    return hmac.digest(app.secret_key.encode(), message, "sha256").hex()
+
+
+def _upload_session_token() -> str:
+    if UPLOAD_PIN and hmac.compare_digest(session.get("upload_proof", ""), _upload_proof()):
+        return session.get("upload_csrf", "")
+    return ""
 
 
 def _view_redirect_target(target: str) -> str:
@@ -584,7 +616,14 @@ def root():
         html = render_template("locked.html")
         return Response(html, mimetype="text/html")
     if _uploads_enabled():
-        html = render_template("upload_form.html")
+        html = render_template(
+            "upload_form.html",
+            upload_accept=UPLOAD_ACCEPT,
+            upload_types={ext: UPLOAD_MIME_TYPES[fmt] for ext, fmt in UPLOAD_FORMATS.items()},
+            max_upload_bytes=MAX_BYTES,
+            upload_pin_required=bool(UPLOAD_PIN),
+            upload_csrf=_upload_session_token(),
+        )
     else:
         note = f"{_ui_text('Source')}: {PHOTO_DIR}"
         if PHOTO_RECURSIVE:
@@ -755,8 +794,17 @@ def list_files():
 def upload():
     if not _uploads_enabled():
         return ("Uploads are disabled", 403)
-    if UPLOAD_PIN and request.headers.get("X-Upload-Pin", "") != UPLOAD_PIN:
-        return ("Forbidden", 403)
+    pin_matches = False
+    upload_csrf = ""
+    if UPLOAD_PIN:
+        pin_matches = hmac.compare_digest(request.headers.get("X-Upload-Pin", "").encode(), UPLOAD_PIN.encode())
+        upload_csrf = _upload_session_token()
+        if not pin_matches and (
+            not upload_csrf or not hmac.compare_digest(
+                request.headers.get("X-Upload-CSRF-Token", "").encode(), upload_csrf.encode()
+            )
+        ):
+            return ("Forbidden", 403)
     content_length = request.content_length
     if content_length is not None and content_length > MAX_UPLOAD_REQUEST_BYTES:
         raise RequestEntityTooLarge()
@@ -777,12 +825,7 @@ def upload():
     expected_format = UPLOAD_FORMATS.get(ext)
     if expected_format is None:
         return ("Unsupported image extension", 400)
-    allowed_types = {"", "application/octet-stream", f"image/{expected_format.lower()}"}
-    if expected_format == "JPEG":
-        allowed_types.update(("image/jpg", "image/pjpeg"))
-    elif expected_format == "PNG":
-        allowed_types.add("image/x-png")
-    if photo.mimetype not in allowed_types:
+    if photo.mimetype not in ("", "application/octet-stream", *UPLOAD_MIME_TYPES[expected_format]):
         return ("Image content type does not match its filename", 400)
     stem = _slug_re.sub("_", stem)[:60] or "upload"
     caption = (request.form.get("caption") or "").strip()
@@ -808,6 +851,12 @@ def upload():
         _save_metadb()
     except Exception:
         pass
+    if pin_matches:
+        if not upload_csrf:
+            upload_csrf = secrets.token_urlsafe(32)
+            session["upload_proof"] = _upload_proof()
+            session["upload_csrf"] = upload_csrf
+        return ("OK", 201, {"X-Upload-CSRF-Token": upload_csrf, "Cache-Control": "no-store"})
     return ("OK", 201)
 
 @app.post("/delete")

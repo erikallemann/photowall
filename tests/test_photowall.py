@@ -408,7 +408,9 @@ def test_upload_enabled_home_page_links_upload_form_css(client, monkeypatch):
 
     assert response.status_code == 200
     html = response.get_data(as_text=True)
-    assert '<form id="uploadForm">' in html
+    assert '<form id="uploadForm"' in html
+    assert 'accept="image/jpeg,image/png,image/gif,image/webp,.jpg,.jpeg,.png,.gif,.webp"' in html
+    assert f'data-max-bytes="{photowall.MAX_BYTES}"' in html
     assert 'href="/static/upload_form.css"' in html
     assert 'src="/static/upload_form.js"' in html
 
@@ -624,6 +626,50 @@ def test_upload_pin_is_required_only_when_configured(upload_client, monkeypatch)
     assert _upload_photo(upload_client, photo, headers={"X-Upload-Pin": "uploader"}).status_code == 201
 
 
+def test_upload_pin_unlocks_browser_session_with_csrf_protection(upload_client, monkeypatch):
+    monkeypatch.setattr(photowall, "UPLOAD_PIN", "uploader")
+    photo = _small_jpeg_bytes()
+
+    page = upload_client.get("/").get_data(as_text=True)
+    assert '<div id="uploadPinField">' in page
+    assert 'data-upload-csrf=""' in page
+
+    first = _upload_photo(upload_client, photo, headers={"X-Upload-Pin": "uploader"})
+    assert first.status_code == 201
+    assert first.get_data(as_text=True) == "OK"
+    assert first.headers["Cache-Control"] == "no-store"
+    token = first.headers["X-Upload-CSRF-Token"]
+    with upload_client.session_transaction() as session:
+        assert session["upload_csrf"] == token
+        assert "uploader" not in session.values()
+
+    page = upload_client.get("/")
+    assert page.headers["Cache-Control"] == "private, no-store"
+    assert "Cookie" in page.vary
+    assert f'data-upload-csrf="{token}"' in page.get_data(as_text=True)
+    assert '<div id="uploadPinField" hidden>' in page.get_data(as_text=True)
+
+    headers = {"X-Upload-CSRF-Token": token}
+    assert _upload_photo(upload_client, photo).status_code == 403
+    assert _upload_photo(upload_client, photo, headers={"X-Upload-CSRF-Token": "wrong"}).status_code == 403
+    fresh_browser = photowall.app.test_client()
+    assert _upload_photo(fresh_browser, photo, headers=headers).status_code == 403
+    assert _upload_photo(upload_client, photo, headers=headers).status_code == 201
+    assert len(list(photowall.UPLOAD_DIR.iterdir())) == 2
+
+
+def test_rotating_upload_pin_revokes_existing_upload_session(upload_client, monkeypatch):
+    monkeypatch.setattr(photowall, "UPLOAD_PIN", "uploader")
+    photo = _small_jpeg_bytes()
+    first = _upload_photo(upload_client, photo, headers={"X-Upload-Pin": "uploader"})
+    token = first.headers["X-Upload-CSRF-Token"]
+
+    monkeypatch.setattr(photowall, "UPLOAD_PIN", "new-pin")
+    assert '<div id="uploadPinField">' in upload_client.get("/").get_data(as_text=True)
+    assert _upload_photo(upload_client, photo, headers={"X-Upload-CSRF-Token": token}).status_code == 403
+    assert _upload_photo(upload_client, photo, headers={"X-Upload-Pin": "new-pin"}).status_code == 201
+
+
 @pytest.mark.parametrize(
     ("image_format", "ext"),
     [("JPEG", ".jpg"), ("JPEG", ".jpeg"), ("PNG", ".png"), ("GIF", ".gif"), ("WEBP", ".webp")],
@@ -639,6 +685,40 @@ def test_upload_accepts_supported_formats(upload_client, image_format, ext):
     assert saved.stem.endswith("party__hello_there")
     assert saved.read_bytes() == photo
     assert upload_client.get(f"/uploads/{saved.name}").data == photo
+
+
+def _jpeg_with_auxiliary_bytes(primary_size, auxiliary_size):
+    output = io.BytesIO()
+    primary = Image.new("RGB", primary_size, "#405c54")
+    auxiliary = Image.new("L", auxiliary_size, 145)
+    primary.save(output, format="MPO", save_all=True, append_images=[auxiliary])
+    return output.getvalue()
+
+
+def test_upload_accepts_12_megapixel_jpeg_with_auxiliary_image(upload_client, monkeypatch):
+    photo = _jpeg_with_auxiliary_bytes((4032, 3024), (1008, 756))
+    # Charge each embedded image its own area instead of using the primary size twice.
+    monkeypatch.setattr(photowall, "MAX_TOTAL_PIXELS", 13_000_000)
+    response = _upload_photo(upload_client, photo, "phone.jpeg", content_type="image/jpeg")
+    assert response.status_code == 201
+    saved, = photowall.UPLOAD_DIR.iterdir()
+    assert saved.suffix == ".jpeg"
+    assert upload_client.get(f"/uploads/{saved.name}").data == photo
+
+
+@pytest.mark.parametrize(("frame_limit", "total_limit"), [(15, 100), (16, 19)])
+def test_upload_checks_auxiliary_jpeg_pixel_budgets(upload_client, monkeypatch, frame_limit, total_limit):
+    monkeypatch.setattr(photowall, "MAX_FRAME_PIXELS", frame_limit)
+    monkeypatch.setattr(photowall, "MAX_TOTAL_PIXELS", total_limit)
+    photo = _jpeg_with_auxiliary_bytes((2, 2), (4, 4))
+    assert _upload_photo(upload_client, photo, "phone.jpeg").status_code == 413
+    _assert_no_upload(upload_client)
+
+
+def test_upload_rejects_damaged_auxiliary_jpeg(upload_client):
+    photo = _jpeg_with_auxiliary_bytes((4, 4), (2, 2))[:-10]
+    assert _upload_photo(upload_client, photo, "phone.jpeg").status_code == 400
+    _assert_no_upload(upload_client)
 
 
 def _png_with_size(size):
