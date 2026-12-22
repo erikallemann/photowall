@@ -102,6 +102,7 @@
 }
 .viewer[open] { display: grid; place-items: center; }
 .viewer img { max-width: 100%; max-height: 100dvh; object-fit: contain; }
+.viewer .viewer-preview { width: min(100%, var(--viewer-preview-width, 100dvh)); }
 body:has(.viewer[open]) { overflow: hidden; }
 .viewer button {
   position: absolute;
@@ -129,6 +130,8 @@ body:has(.viewer[open]) { overflow: hidden; }
   font-size: .85rem;
   pointer-events: none;
 }
+.vhud :empty { display: none; }
+#vcount { margin-inline-start: auto; }
 
 .projector {
   display: flex;

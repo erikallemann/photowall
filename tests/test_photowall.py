@@ -76,7 +76,7 @@ def test_home_wall_and_slideshow_render(client):
         ("/wall?sort=taken&order=asc", 1),
         ("/slideshow?interval=8", 2),
         ("/wall?display=1", 3),
-        ("/admin", None),
+        ("/admin", 4),
     ],
 )
 def test_guest_views_share_navigation_order_and_current_link(client, monkeypatch, path, current):
@@ -88,14 +88,11 @@ def test_guest_views_share_navigation_order_and_current_link(client, monkeypatch
     nav = re.search(r'<nav class="view-nav"[^>]*>(.*?)</nav>', html, re.DOTALL)
     assert nav
     links = re.findall(r'<a class="view-link" href="([^"]+)"([^>]*)>([^<]+)</a>', nav.group(1))
-    assert [label for _, _, label in links] == ["Add photos", "Photo wall", "Slideshow", "Big screen"]
-    destinations = ["/", "/wall", "/slideshow", "/wall?display=1"]
-    if current is not None:
-        destinations[current] = path
+    assert [label for _, _, label in links] == ["Add photos", "Photo wall", "Slideshow", "Big screen", "Organizer"]
+    destinations = ["/", "/wall", "/slideshow", "/wall?display=1", "/admin"]
+    destinations[current] = path
     assert [unescape(href) for href, _, _ in links] == destinations
-    assert [index for index, (_, attrs, _) in enumerate(links) if 'aria-current="page"' in attrs] == (
-        [] if current is None else [current]
-    )
+    assert [index for index, (_, attrs, _) in enumerate(links) if 'aria-current="page"' in attrs] == [current]
 
 
 def test_closed_uploads_use_home_in_guest_navigation(client):
@@ -216,6 +213,7 @@ def test_admin_sign_in_unlocks_view_delete_and_export_with_one_pin(client, monke
 def test_admin_access_is_unavailable_without_admin_pin(client, monkeypatch):
     monkeypatch.setattr(photowall, "VIEW_PIN", "viewer")
     monkeypatch.setattr(photowall, "ADMIN_PIN", "")
+    assert 'href="/admin"' not in client.get("/", headers={"X-View-Pin": "viewer"}).text
     assert client.get("/admin").status_code == 403
     assert client.get("/download", headers=ADMIN_HEADERS).status_code == 403
 
@@ -274,6 +272,47 @@ def test_public_photo_keeps_immutable_cache(client):
     response = client.get("/uploads/public.jpg")
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "public, max-age=604800, immutable"
+
+
+def test_tile_thumbnail_follows_original_access_orientation_and_replacement(client, monkeypatch):
+    monkeypatch.setattr(photowall, "VIEW_PIN", "viewer")
+    path = photowall.UPLOAD_DIR / "portrait.jpg"
+    exif = Image.Exif()
+    exif[274] = 6
+    Image.new("RGB", (1600, 1000), "red").save(path, exif=exif)
+    original = path.read_bytes()
+    url = "/uploads/portrait.jpg?v=123"
+    tile = url + "&size=tile"
+    headers = {"X-View-Pin": "viewer"}
+
+    assert client.get(tile).status_code == 403
+    preview = client.get(tile, headers=headers)
+    assert preview.status_code == 200
+    assert len(preview.data) < len(original)
+    assert preview.headers["Cache-Control"] == "private, no-store"
+    with Image.open(io.BytesIO(preview.data)) as image:
+        assert image.size == (400, 640)
+    assert client.get(url, headers=headers).data == original
+
+    Image.new("RGB", (1600, 1000), "blue").save(path)
+    replacement = client.get(tile, headers=headers)
+    with Image.open(io.BytesIO(replacement.data)) as image:
+        assert image.size == (640, 400)
+        assert image.getpixel((0, 0))[2] > 200
+
+    assert client.post("/delete", json={"name": path.name}, headers=ADMIN_HEADERS).status_code == 204
+    assert client.get(tile, headers=headers).status_code == 404
+
+
+def test_tile_thumbnail_preserves_transparent_and_animated_originals(client):
+    transparent = photowall.UPLOAD_DIR / "transparent.png"
+    animated = photowall.UPLOAD_DIR / "animated.gif"
+    Image.new("RGBA", (800, 600), (0, 0, 0, 0)).save(transparent)
+    Image.new("RGB", (800, 600), "red").save(
+        animated, save_all=True, append_images=[Image.new("RGB", (800, 600), "blue")], duration=100,
+    )
+    for path in (transparent, animated):
+        assert client.get(f"/uploads/{path.name}?size=tile").data == path.read_bytes()
 
 
 @pytest.mark.parametrize("library_mode", [False, True])
@@ -337,7 +376,7 @@ def test_viewer_access_ends_at_event_deadline(client, monkeypatch):
     assert listing.headers["Cache-Control"] == "no-store"
     item = listing.json["items"][0]
     original = client.get(item["url"])
-    tile_url = f"{item['url']}?v={item['ts']}"
+    tile_url = f"{item['url']}?v={item['ts']}&size=tile"
     assert original.status_code == 200
     assert client.get(tile_url).data == original.data
     archive = client.get("/download")
@@ -704,6 +743,9 @@ def test_upload_accepts_12_megapixel_jpeg_with_auxiliary_image(upload_client, mo
     saved, = photowall.UPLOAD_DIR.iterdir()
     assert saved.suffix == ".jpeg"
     assert upload_client.get(f"/uploads/{saved.name}").data == photo
+    preview = upload_client.get(f"/uploads/{saved.name}?size=tile")
+    with Image.open(io.BytesIO(preview.data)) as image:
+        assert image.size == (640, 480)
 
 
 @pytest.mark.parametrize(("frame_limit", "total_limit"), [(15, 100), (16, 19)])

@@ -33,6 +33,7 @@
       <p>{{ t('Space to play or pause. Arrow keys to navigate. F for full screen. R to refresh. S to shuffle. + and − for speed.') }}</p>
     </details>
   </footer>
+  <p id="slide-status" role="status"></p>
 </main>
 {% include 'ui_scripts.html' %}
 <script src="{{ url_for('static', filename='slideshow.js') }}"></script>

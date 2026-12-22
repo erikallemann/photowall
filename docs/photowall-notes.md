@@ -72,7 +72,7 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
 * `POST /delete` — Delete one file. Header `X-Admin-Pin: <pin>` must match `ADMIN_PIN`. Returns `204` on success.
 * `POST /rescan` — Re-parse EXIF for all images. Header `X-Admin-Pin` required.
 * `GET /download` — Viewers and organizers can export. Scripts may use `X-View-Pin` or `X-Admin-Pin`. Creates a ZIP of uploaded images plus a self-contained `index.html` gallery and streams it (temp file cleaned up after send). Extract the ZIP and open `index.html` locally for thumbnails, filename captions, keyboard navigation, slideshow, and full-screen viewing where supported. No network connection or server is needed. Original image bytes and filenames are preserved; no embedded metadata is written. The extracted gallery has no PIN gate. Disabled when browsing an external `PHOTO_ROOT`.
-* `GET /uploads/<filename>` — Serves the photo subject to viewer access. Tiles and slideshow use these same URLs. PIN-protected responses use `private, no-store`.
+* `GET /uploads/<filename>` — Serves the original photo subject to viewer access. Wall and big-screen tiles request `size=tile` for a JPEG preview up to 640 pixels per side. Animation, transparency, and files without a smaller preview use the original. The process caches up to 64 preview results in memory. Preview and PIN-protected responses use `private, no-store`. The slideshow uses the original URL. The wall photo viewer shows the preview while loading the original, then keeps up to four recently opened originals in the tab.
 
 ### Sorting Logic
 
@@ -90,6 +90,7 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
 
 * Query params: `interval=<secs>` (default 6), `shuffle=1`, `sort=upload|taken`, `order=asc|desc`, `hint=0` to hide help.
 * Keyboard: Space (pause), arrows, F (fullscreen), R (refresh list), S (toggle shuffle), +/- to adjust speed.
+* The active tab keeps its four most recently shown originals for quick stepping. A new photo loads when selected, and the previous photo stays on screen until the new one is ready.
 * Refreshes list every 10 s. New images are incorporated smoothly.
 
 ### Admin UI
