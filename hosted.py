@@ -124,6 +124,11 @@ class Event:
 def read_event(event_id, uid):
     _require(_matches("[0-9a-f]{32}", event_id), "Invalid event ID")
     entry = _operator_json(STATE / "registry" / f"{event_id}.json", uid)
+    return parse_event(entry, event_id, uid)
+
+
+def parse_event(entry, event_id, uid):
+    entry = entry.copy()
     _require(entry.keys() == {f.name for f in fields(Event)} and entry["id"] == event_id,
              "Invalid registry fields or identity")
     for key in ("uid", "max_photos", "max_bytes"):
@@ -150,8 +155,12 @@ class Credentials:
 
 def _credentials(event):
     data = _operator_json(CONFIG / event.id / "credentials.json", event.uid)
+    return parse_credentials(data, event.id, event.hostname)
+
+
+def parse_credentials(data, event_id, hostname):
     _require(data.keys() == {"id", "VIEW_PIN", "UPLOAD_PIN", "ADMIN_PIN", "SECRET_KEY"}
-             and data["id"] == event.id, "Invalid event credentials")
+             and data["id"] == event_id, "Invalid event credentials")
     pins = [data[key] for key in ("VIEW_PIN", "UPLOAD_PIN", "ADMIN_PIN")]
     for pin in pins:
         _require(_matches("[A-Za-z0-9_-]{12,64}", pin) and len(set(pin)) >= 8 and not pin.isdigit()
@@ -161,7 +170,7 @@ def _credentials(event):
     _require(len(set(pins)) == 3 and _matches("[0-9a-f]{64}", key)
              and len(set(key)) >= 10 and key not in pins, "Expected independent credentials")
     # Rotating any role also invalidates old signed cookies across restarts.
-    scope = "\0".join([event.id, event.hostname, *pins]).encode()
+    scope = "\0".join([event_id, hostname, *pins]).encode()
     signing_key = hmac.digest(bytes.fromhex(key), scope, "sha256").hex()
     return Credentials(*pins, signing_key)
 
