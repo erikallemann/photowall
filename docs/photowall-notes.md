@@ -57,7 +57,7 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
 * `GET /` — Upload page (currently shows **uploads disabled** notice with links to Wall, Slideshow, ZIP).
 * `GET /wall` — Photo wall, two layouts, sorting controls, lightbox viewer with swipe/keys.
 * `GET /slideshow` — Fullscreen slideshow, keyboard shortcuts, periodic list refresh.
-* `GET /admin` — Admin grid with delete buttons. PIN required via header when deleting.
+* `GET /admin` — Organizer sign-in or the authenticated moderation grid. Submit the admin PIN with `POST /admin`.
 * `GET /list` — JSON listing of images: `[{name,url,ts,tk,cap}]`.
 
   * Query: `limit` (default 200, capped), `sort=upload|taken`, `order=asc|desc` (default desc), optional `before` ms.
@@ -70,7 +70,7 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
   * Invalid images return `400` and exceeded limits return `413`. Validated originals are published atomically in `uploads/` and return `201 OK`. The app removes staging files when a request fails.
 * `POST /delete` — Delete one file. Header `X-Admin-Pin: <pin>` must match `ADMIN_PIN`. Returns `204` on success.
 * `POST /rescan` — Re-parse EXIF for all images. Header `X-Admin-Pin` required.
-* `GET /download` — Creates a ZIP of uploaded images plus a self-contained `index.html` gallery and streams it (temp file cleaned up after send). Extract the ZIP and open `index.html` locally for thumbnails, filename captions, keyboard navigation, slideshow, and full-screen viewing where supported. No network connection or server is needed. Original image bytes and filenames are preserved; no embedded metadata is written. The extracted gallery has no PIN gate. Disabled when browsing an external `PHOTO_ROOT`.
+* `GET /download` — Viewers and organizers can export. Scripts may use `X-View-Pin` or `X-Admin-Pin`. Creates a ZIP of uploaded images plus a self-contained `index.html` gallery and streams it (temp file cleaned up after send). Extract the ZIP and open `index.html` locally for thumbnails, filename captions, keyboard navigation, slideshow, and full-screen viewing where supported. No network connection or server is needed. Original image bytes and filenames are preserved; no embedded metadata is written. The extracted gallery has no PIN gate. Disabled when browsing an external `PHOTO_ROOT`.
 * `GET /uploads/<filename>` — Serves the photo subject to viewer access. Tiles and slideshow use these same URLs. PIN-protected responses use `private, no-store`.
 
 ### Sorting Logic
@@ -93,8 +93,7 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
 
 ### Admin UI
 
-* `GET /admin` grid view of images sorted newest-first; each tile has an **×** to delete.
-* Stores Admin PIN in `localStorage` for convenience. Sends it as `X-Admin-Pin` when deleting.
+* `GET /admin` — Organizer sign-in or the authenticated moderation grid. Submit the admin PIN with `POST /admin`.
 
 ### Security Controls
 
@@ -108,7 +107,7 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
 ## 5) Environment Variables
 
 * `UPLOAD_PIN` — required header `X-Upload-Pin` on `/upload` (only if uploads are enabled).
-* `ADMIN_PIN` — required header `X-Admin-Pin` on `/delete` and `/rescan`.
+* `ADMIN_PIN` — organizer sign-in PIN, also accepted as `X-Admin-Pin` on `/delete`, `/rescan`, and `/download`.
 * `ALLOW_UPLOAD` — set to `1/true` to enable uploads; otherwise `/upload` returns 403.
 * `PHOTO_ROOT` — optional folder to browse instead of `uploads/` (supports absolute paths like `/mnt/...`). Defaults to recursive scanning and read-only when set.
 * `PHOTO_RECURSIVE` — set to `1/true` to scan `PHOTO_ROOT` recursively (default: `1` when `PHOTO_ROOT` is set).
@@ -116,7 +115,8 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
 * `PHOTO_SKIP_HIDDEN` — set to `0/false` to include dotfiles/dotfolders (default: `1`).
 * `VIEW_PIN` — gates viewer pages, photo lists, direct images and ZIP export. Enter the PIN once per browser session or pass the `X-View-Pin` header for programmatic requests.
 * `EVENT_EXPIRES_AT` — optional viewer cutoff for a PIN-protected event. Set an ISO 8601 date/time with an explicit timezone, such as `2026-12-01T20:00:00Z`. Startup requires a valid date, a `VIEW_PIN`, and a `SECRET_KEY` distinct from the PINs.
-* `SECRET_KEY` — optional Flask secret for sessions; if unset, falls back to `ADMIN_PIN`/`UPLOAD_PIN`/random.
+* `SECRET_KEY` — set an independent random signing secret shared across workers. A single-process preview can use the generated process-local key.
+* `PHOTOWALL_SECURE_COOKIES` — set to `1` when serving the app over HTTPS.
 * `PORT` — optional, defaults to 8081.
 
 > In systemd, these are typically placed in `~/.config/systemd/user/photowall.env` and referenced by the unit via `EnvironmentFile=`.
