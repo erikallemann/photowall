@@ -7,12 +7,14 @@ const submit = document.getElementById('uploadSubmit');
 const statusEl = document.getElementById('status');
 const selectionIssues = document.getElementById('selectionIssues');
 const issues = document.getElementById('uploadIssues');
+const prints = document.getElementById('prints');
 const fields = [fileInput, captionInput, pinInput];
 const uploadTypes = JSON.parse(fileInput.dataset.uploadTypes);
 const maxBytes = Number(fileInput.dataset.maxBytes);
 
 let uploading = false;
 let pendingFiles = [];
+let previewUrls = [];
 let uploadCsrf = form.dataset.uploadCsrf;
 
 function setStatus(message, kind = '') {
@@ -32,7 +34,20 @@ function clearIssues(list) {
   list.hidden = true;
 }
 
-function setSubmitLabel(retrying) {
+function showSelection(retrying) {
+  const count = pendingFiles.length;
+  document.getElementById('uploadFields').hidden = !count;
+  document.getElementById('choose').textContent = count
+    ? text('Change selection ({count})', { count }) : text('Choose photos');
+  prints.replaceChildren();
+  for (const url of previewUrls) URL.revokeObjectURL(url);
+  previewUrls = pendingFiles.slice(0, 3).map(file => URL.createObjectURL(file));
+  for (const url of previewUrls) {
+    const image = document.createElement('img');
+    image.alt = '';
+    image.src = url;
+    prints.append(image);
+  }
   submit.textContent = text(retrying ? 'Retry remaining photos' : 'Upload photos');
 }
 
@@ -75,7 +90,7 @@ function uploadIssue(status) {
   if (status >= 400 && status < 500 && status !== 408) {
     return text('Upload failed ({status}).', { status });
   }
-  return text('Upload could not be confirmed. Check the photo wall before trying again.');
+  return text('Upload could not be confirmed. Check the gallery before trying again.');
 }
 
 fileInput.addEventListener('change', () => {
@@ -88,7 +103,7 @@ fileInput.addEventListener('change', () => {
     if (message) showIssue(selectionIssues, message, file);
     else pendingFiles.push(file);
   }
-  setSubmitLabel(false);
+  showSelection(false);
   submit.disabled = !pendingFiles.length;
 });
 
@@ -149,7 +164,7 @@ form.addEventListener('submit', async event => {
       const message = total === 1 ? 'Uploaded {uploaded} of {total} photo.' : 'Uploaded {uploaded} of {total} photos.';
       setStatus(text(message, { uploaded, total }), 'error');
     }
-    setSubmitLabel(pendingFiles.length > 0);
+    showSelection(pendingFiles.length > 0);
   } finally {
     setUploading(false);
   }

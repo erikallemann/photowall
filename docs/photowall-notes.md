@@ -71,22 +71,23 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
   * Pillow verifies and fully decodes JPEG (`.jpg` or `.jpeg`), PNG, GIF and WebP. The filename extension must match the decoded format. A supplied part media type must also match, with `application/octet-stream` accepted as a generic label. The limits are 25 million canvas pixels per frame, 100 frames and 60 million canvas pixels summed across frames.
   * Some phone JPEGs contain an embedded auxiliary image. Photowall validates each picture when Pillow reports a multi-picture JPEG and keeps the original bytes. Export RAW/DNG selections as JPEG before uploading.
   * Invalid images return `400` and exceeded limits return `413`. Validated originals are published atomically in `uploads/` and return `201 OK`. The app removes staging files when a request fails.
-* `POST /delete` — Delete one file. Header `X-Admin-Pin: <pin>` must match `ADMIN_PIN`. Returns `204` on success.
-* `POST /rescan` — Re-parse EXIF for all images. Header `X-Admin-Pin` required.
+* `POST /delete` — Delete one file. Use an organizer session with a CSRF token or send `X-Admin-Pin`. Returns `204` on success.
+* `POST /rescan` — Re-parse EXIF for all images. Uses the same authorization as deletion.
 * `GET /download` — Viewers and organizers can export. Scripts may use `X-View-Pin` or `X-Admin-Pin`. Creates a ZIP of uploaded images plus a self-contained `index.html` gallery and streams it (temp file cleaned up after send). Extract the ZIP and open `index.html` locally for thumbnails, upload captions, keyboard navigation, slideshow, and full-screen viewing where supported. No network connection or server is needed. Original image bytes and filenames are preserved; no embedded metadata is written. The extracted gallery has no PIN gate. Disabled when browsing an external `PHOTO_ROOT`.
 * `GET /uploads/<filename>` — Serves the original photo subject to viewer access. Wall and big-screen tiles request `size=tile` for a JPEG preview up to 640 pixels per side. Animation, transparency, and files without a smaller preview use the original. The process caches up to 64 preview results in memory. Preview and PIN-protected responses use `private, no-store`. The slideshow uses the original URL. The wall photo viewer shows the preview while loading the original, then keeps up to four recently opened originals in the tab.
 
 ### Sorting Logic
 
 * UI options: **Uppladdad** (upload time) and **Tagen** (EXIF/IPTC taken time). Order asc/desc.
-* If `tk` is missing, fallback to `ts` for consistent ordering.
+* If `tk` is missing, the wall uses `ts` and labels the timestamp as uploaded.
 
 ### Wall UI
 
-* **Layouts**: `Kolumner` (CSS columns masonry) and `Raster` (responsive vertical grid with `auto-fill` and `minmax`).
-* **Uniform tiles** toggle: set fixed 4:3 crop using CSS `aspect-ratio` on images.
+* **Layouts**: Grid (default) orders photos left to right across each row. The column layout orders photos top to bottom.
+* **Uniform tiles** uses a 4:3 preview crop. Cropping is off by default. Use `tiles=1` or save a preference to enable it. Open a photo to see the full frame and timestamp.
 * **Lightbox**: tap/click to open; arrow keys or swipe left/right to navigate; swipe down or Esc to close; prevents background scroll whilst open.
-* **Auto-refresh** list every 15 s (no-store fetch).
+* **Auto-refresh** checks the list every 15 s. The filesystem scan cache (default `PHOTO_SCAN_TTL=30`) can delay the appearance of new uploads.
+* **Present** groups the live grid (`/wall?display=1`, latest 12 uploads) and slideshow (`/slideshow`). Both have a switch between modes and a link back to the gallery.
 
 ### Slideshow UI
 
@@ -110,7 +111,9 @@ For commercial hosting, see the [MVP assessment](mvp-assessment.md) and [impleme
 
 ## 5) Environment Variables
 
-* `UPLOAD_PIN` — required header `X-Upload-Pin` on `/upload` (only if uploads are enabled).
+* `UPLOAD_PIN` — when set, use `X-Upload-Pin` on the first successful upload. The browser then sends its session cookie and `X-Upload-CSRF-Token`. Scripts can continue sending the PIN.
+* `PHOTOWALL_PUBLIC_UPLOAD_PAGE=1` — allow the upload form before viewer sign-in when uploads are enabled. All other gates still apply.
+* `PHOTOWALL_LANGUAGE` — default to English (`en`) or Swedish (`sv`).
 * `ADMIN_PIN` — organizer sign-in PIN, also accepted as `X-Admin-Pin` on `/delete`, `/rescan`, and `/download`.
 * `ALLOW_UPLOAD` — set to `1/true` to enable uploads; otherwise `/upload` returns 403.
 * `PHOTO_ROOT` — optional folder to browse instead of `uploads/` (supports absolute paths like `/mnt/...`). Defaults to recursive scanning and read-only when set.

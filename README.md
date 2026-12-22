@@ -4,11 +4,10 @@ Photowall is a lightweight Flask application for collecting photos during an eve
 
 ## Features
 
-- Mobile-friendly uploads with multi-photo selection and progress. Each photo has its own 10 MB limit.
-- Live photo wall with masonry or grid layout, swipe / keyboard navigation, automatic refresh, and optional uniform tiles.
-- Projector-ready slideshow with shuffle, interval control, and keyboard shortcuts.
-- Swedish and English UI with a language choice remembered for each browser.
-- Muted light and dark themes, with a theme choice remembered for each browser.
+- Choose multiple photos, preview up to three, then add a shared caption and the upload PIN if required. Each photo has a 10 MB limit.
+- Browse the **Gallery** in rows or columns. Open a photo for its timestamp and uncropped view. Swipe or use the arrow keys to browse.
+- Use **Present** (the screen icon on phones) for the **Live grid** of the latest 12 uploads or a **Slideshow** showing one photo at a time. Both support full screen.
+- Open **More** (•••) to change language (Swedish or English), switch light and dark themes, or reach organizer sign-in when enabled. The browser remembers language and theme.
 - Organizer sign-in at `/admin` for reviewing photos, confirming removal and downloading the archive.
 - ZIP export of uploaded photos with an offline gallery and captions.
 
@@ -106,6 +105,7 @@ journalctl --user -u photowall -f
 | --- | --- | --- |
 | `/` | GET | Upload page (shows a disabled notice when `ALLOW_UPLOAD` is false). |
 | `/wall` | GET | Masonry/grid gallery with auto refresh and lightbox viewer. |
+| `/wall?display=1` | GET | Live grid of up to 12 recent uploads, newest first. |
 | `/slideshow` | GET | Fullscreen slideshow; supports `interval`, `shuffle`, `sort`, `order`, `hint` query params. |
 | `/admin` | GET, POST | Organizer sign-in and moderation grid. The admin PIN starts a browser session for viewing, removal and export. |
 | `/upload` | POST | Multipart upload (`file`, optional `caption`); requires `UPLOAD_PIN` if set. |

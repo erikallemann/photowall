@@ -1069,7 +1069,11 @@ OFFLINE_GALLERY_HTML = """<!doctype html>
 def readiness():
     """Check the storage used by this worker."""
     try:
-        for directory in (DATA_DIR, UPLOAD_DIR):
+        directories = [DATA_DIR, UPLOAD_DIR]
+        captions = DATA_DIR / "captions"
+        if _uploads_enabled() and captions.exists():
+            directories.append(captions)
+        for directory in directories:
             with tempfile.TemporaryFile(dir=directory) as probe:
                 probe.write(b"ready")
                 probe.flush()

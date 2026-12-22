@@ -40,7 +40,7 @@ function uploadForm(responses, uploadCsrf = '') {
   };
   vm.runInNewContext(script, {
     document: { getElementById, createElement: element },
-    FormData,
+    FormData, URL,
     text: (message, values = {}) => message.replace(/\{(\w+)\}/g, (_, name) => values[name]),
     async fetch(url, { body, headers }) {
       assert.equal(++active, 1, 'uploads must be sequential');
@@ -68,6 +68,9 @@ function uploadForm(responses, uploadCsrf = '') {
       getElementById('pin').value = pin;
       await getElementById('uploadForm').submit({ preventDefault() {} });
     },
+    previews: () => getElementById('prints').children.length,
+    fieldsHidden: () => getElementById('uploadFields').hidden,
+    selection: () => getElementById('choose').textContent,
     status: () => getElementById('status').textContent,
     label: () => getElementById('uploadSubmit').textContent,
     disabled: () => getElementById('uploadSubmit').disabled,
@@ -133,7 +136,7 @@ test('rejected and unconfirmed photos are identified while the batch continues',
   assert.equal(form.status(), 'Uploaded 1 of 3 photos.');
   assert.equal(form.label(), 'Upload photos');
   assert.match(form.issues()[0], /oversize.jpg.*limit/);
-  assert.match(form.issues()[1], /interrupted.jpg.*Check the photo wall/);
+  assert.match(form.issues()[1], /interrupted.jpg.*Check the gallery/);
 });
 
 test('unsupported and oversized files are flagged on selection and skipped in a mixed batch', async () => {
@@ -169,4 +172,19 @@ test('an invalid-only selection keeps upload disabled until a supported photo is
   await form.send('');
   assert.equal(form.status(), 'Upload successful!');
   assert.equal(form.disabled(), true);
+});
+
+test('the picker previews up to three valid photos and reflects only outstanding retries', async () => {
+  const form = uploadForm([201, 201, 201, 429, 201]);
+  form.select('a.jpg', 'b.jpg', 'c.jpg', 'd.jpg', 'bad.dng');
+  assert.equal(form.previews(), 3);
+  assert.equal(form.selection(), 'Change selection (4)');
+  assert.equal(form.fieldsHidden(), false);
+  await form.send('');
+  assert.equal(form.previews(), 1);
+  assert.equal(form.selection(), 'Change selection (1)');
+  await form.send('');
+  assert.equal(form.fieldsHidden(), true);
+  assert.equal(form.previews(), 0);
+  assert.equal(form.selection(), 'Choose photos');
 });
