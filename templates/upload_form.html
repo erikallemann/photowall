@@ -15,6 +15,7 @@
     <h1>{{ t('Share your photos') }}</h1>
     <div id="status" role="status"></div>
     <p class="success-note muted">{{ t('New photos may take a moment to appear in the gallery.') }}</p>
+    {% if hosted_event %}<p>{{ t('Guests can download original photos, including any GPS data.') }}</p>{% endif %}
     <div class="picker">
       <label class="button primary">
         {{ icon('photo') }} <span id="choose">{{ t('Choose photos') }}</span>

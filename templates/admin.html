@@ -25,6 +25,7 @@
   </div>
 </header>
 <main>
+  {% if hosted_event %}<p>{{ t('Downloads and offline ZIPs may contain GPS data and cannot be recalled.') }}</p>{% endif %}
   <p id="status" class="muted"></p>
   <p id="actionStatus" role="status"></p>
   <div id="grid" class="grid" data-can-remove="{{ 1 if can_remove else 0 }}"></div>

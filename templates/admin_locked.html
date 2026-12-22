@@ -8,7 +8,8 @@
 <body>
 <main>
   <div class="guest-heading">
-    <a class="wordmark" href="{{ url_for('root') }}">Photowall</a>
+    {% if organizer_only %}<span class="wordmark">Photowall</span>
+    {% else %}<a class="wordmark" href="{{ url_for('root') }}">Photowall</a>{% endif %}
     {% include 'appearance_controls.html' %}
   </div>
   <h1>{{ t('Organizer sign-in') }}</h1>

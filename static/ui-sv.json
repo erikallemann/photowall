@@ -1,4 +1,11 @@
 {
+  "Guests can download original photos, including any GPS data.": "Gäster kan hämta originalbilder med eventuella GPS-uppgifter.",
+  "Downloads and offline ZIPs may contain GPS data and cannot be recalled.": "Hämtade bilder och ZIP-filer kan innehålla GPS-uppgifter och kan inte återkallas.",
+  "Event setup": "Evenemangsinställningar",
+  "Test image": "Testbild",
+  "Uploads enabled": "Uppladdning aktiverad",
+  "Guest access (UTC)": "Gäståtkomst (UTC)",
+  "Export ends (UTC)": "Exporten stänger (UTC)",
   "Slideshow": "Bildspel",
   "Present": "Storbild",
   "Live grid": "Mosaik",

@@ -44,7 +44,7 @@ its intended recipients.
 
 ## Configuration
 
-Standalone mode is the default. The separate [hosted worker contract](docs/hosted-contract.md) is for synthetic Linux isolation tests only. Hosted ZIPs require organizer access. Scheduled access and automatic removal are still pending.
+Standalone mode is the default. The separate [hosted worker contract](docs/hosted-contract.md) is for synthetic Linux tests only. Hosted workers enforce scheduled access and organizer-only ZIPs. Provisioning, quotas and automatic removal are still pending.
 
 ### Standalone environment variables
 
