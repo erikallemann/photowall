@@ -108,9 +108,9 @@ journalctl --user -u photowall -f
 | `/download` | GET | Streams a ZIP archive of `uploads/` (disabled when browsing an external `PHOTO_ROOT`). |
 | `/uploads/<filename>` | GET | Serves stored assets. PIN-protected responses use `private, no-store`. Public assets remain cacheable. |
 
-## Commercial MVP
+## Hosted events
 
-The [MVP assessment](docs/mvp-assessment.md) covers launch blockers, Fly.io feasibility and the shared hosting comparison. The [implementation plan](docs/mvp-implementation-plan.md) lists the dependencies, acceptance criteria, first three implementation PRs and the exact next Codex task.
+The [single-VPS implementation plan](docs/event-hosting-plan.md) describes the proposed folder per event, branch integration, access controls and release tests. The setup above runs one standalone instance. The [earlier MVP assessment](docs/mvp-assessment.md) and [hosting comparison](docs/mvp03-staging.md) provide background.
 
 ## License
 

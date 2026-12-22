@@ -1,5 +1,7 @@
 # Photowall commercial MVP implementation plan
 
+> **Historical plan.** Follow the [single-VPS plan](event-hosting-plan.md) for new work. The Fly comparison is parked. The requirements and staging evidence below remain useful references.
+
 The [MVP assessment](mvp-assessment.md) records the baseline, provider evidence, cost assumptions and launch blockers. The backlog below is ordered by dependencies and can be copied into issues as each change is scheduled. Start branches from current `main`, keep each PR focused, push it and report the exact test command and result.
 
 ## Product decisions to confirm before accepting money
@@ -47,6 +49,6 @@ Use approved staging credentials and a recorded spending ceiling for live provis
 2. **Validate and bound photo uploads** (`codex/bound-photo-uploads`, MVP-02). The 82-test suite passed before the work merged in PR #3. Gunicorn accepted valid 10 MiB photos and multipart bodies at the inclusive 10 MiB + 64 KiB cap, and returned 413 one byte above either limit. [PR #3](https://github.com/erikallemann/photowall/pull/3).
 3. **Package Photowall and compare event hosting in staging** (`codex/event-hosting-spike`, MVP-03). The pinned Gunicorn image, readiness check and two-event local comparison are ready. Live provider evidence and the paid topology decision are pending. [Local staging results](mvp03-staging.md).
 
-## Exact next Codex task
+## Next work
 
-> Once staging access and spend are approved, run the same two-event synthetic workload on temporary Fly Machines and shared hosting. Record measured readiness, recovery, costs and cleanup, then decide the paid topology from those results.
+Start with the [branch review and integration sequence](event-hosting-plan.md#1-establish-the-release-baseline).
