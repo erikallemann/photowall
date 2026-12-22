@@ -44,7 +44,7 @@ its intended recipients.
 
 ## Configuration
 
-Standalone mode is the default. The separate [hosted worker contract](docs/hosted-contract.md) is for synthetic Linux tests only. Hosted workers enforce scheduled access and organizer-only ZIPs. Provisioning, quotas and automatic removal are still pending.
+Standalone mode is the default. The separate [hosted worker contract](docs/hosted-contract.md) is for synthetic Linux tests only. Hosted workers enforce scheduled access and organizer-only ZIPs. The [local event operator](docs/event-operations.md) provisions isolated workers, manages Caddy routes and schedules automatic removal. Upload quotas and public deployment trials are still pending.
 
 ### Standalone environment variables
 

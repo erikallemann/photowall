@@ -1,6 +1,6 @@
 # Hosted worker contract
 
-[Phases 2 and 3 of the hosting plan](event-hosting-plan.md#3-enforce-access-and-deadlines-in-the-application) cover a single worker, its private files and scheduled access. Use synthetic data only. The worker enforces deadlines without a cleanup timer. Provisioning, routing, quota enforcement and removal are still pending.
+[Phases 2 and 3 of the hosting plan](event-hosting-plan.md#3-enforce-access-and-deadlines-in-the-application) cover a single worker, its private files and scheduled access. Use synthetic data only. The worker enforces deadlines without a cleanup timer. Use the [local event operator](event-operations.md) for provisioning, routing and automatic removal. Quota enforcement is still pending.
 
 ## Starting a worker
 
@@ -42,7 +42,7 @@ Use `hosted.rehearsal_schedule("2027-01-01T10:00:00Z")` for the three UTC regist
 | From guest cutoff to final cutoff | Event content and writes return 410. Organizers can sign in or out at `/admin` and download the ZIP there without opening the gallery. |
 | From final cutoff | All public event routes return 410. The private storage probe remains available. |
 
-The worker checks the registry and credentials on each event request. Suspension, unexpected changes or unreadable settings block the running worker with 503. Set the registry state to `suspended` to deny access. To rotate access, replace the private credentials file with fresh values under the same ownership and mode, then restart the worker. Changing even one PIN invalidates **all** existing session cookies. Never restore old credentials to resume service.
+The worker checks the registry and credentials on each event request. Suspension, unexpected changes or unreadable settings block the running worker with 503. For managed events use the operator's `suspend` and `rotate` commands. They keep the worker files synchronized with the operator journal. Changing even one PIN invalidates **all** existing session cookies. Never restore old credentials to resume service.
 
 Hosted sessions use a Secure, HttpOnly, host-only cookie with SameSite Strict. Each grant lasts up to one hour. Re-enter the PIN when a projector session expires. Organizer sign-out revokes that session, including copied cookies, by deleting its private marker in `tmp/`. Expired markers are removed at the next organizer login. A copied, unexpired cookie is a bearer credential until revocation or cutoff.
 

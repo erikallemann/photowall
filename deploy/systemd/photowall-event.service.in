@@ -1,0 +1,33 @@
+[Unit]
+Description=Photowall event @ID@
+After=local-fs.target
+StartLimitIntervalSec=30
+StartLimitBurst=3
+
+[Service]
+User=@USER@
+Group=@USER@
+WorkingDirectory=/opt/photowall/releases/@RELEASE@
+Environment=PHOTOWALL_MODE=hosted PHOTOWALL_EVENT_ID=@ID@ PHOTO_SCAN_TTL=0
+Environment=PHOTOWALL_DATA_DIR=/var/lib/photowall/events/@ID@ ALLOW_UPLOAD=@UPLOAD@
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/photowall/releases/@RELEASE@/.venv/bin/python -m gunicorn \
+    --workers 1 --worker-class sync --threads 1 --timeout 120 --no-control-socket \
+    --bind unix:/run/photowall/@ID@/app.sock --umask 0111 \
+    --worker-tmp-dir /var/lib/photowall/events/@ID@/tmp photowall:app
+UMask=0077
+Restart=on-failure
+RestartSec=3
+KillMode=control-group
+TimeoutStopSec=5
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectProc=invisible
+ReadWritePaths=/var/lib/photowall/events/@ID@ /run/photowall/@ID@
+InaccessiblePaths=-/run/caddy

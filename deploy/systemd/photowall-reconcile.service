@@ -1,0 +1,11 @@
+[Unit]
+Description=Reconcile private Photowall events
+Wants=caddy.service
+After=caddy.service local-fs.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/photowall/operator
+ExecStart=/usr/bin/python3 -B -m deploy.events reconcile
+TimeoutStartSec=10min
+UMask=0077
