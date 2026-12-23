@@ -405,6 +405,16 @@ def test_session_ages_are_independent(worker, client):
     private(client.post("/upload", data=photo_data(), headers={"X-Upload-CSRF-Token": token}), 403)
 
 
+def test_organizer_reauthentication_retires_previous_cookie(worker, client):
+    domain = worker.EVENT.hostname
+    old = client.get_cookie("__Host-photowall", domain=domain)
+    private(client.post("/admin", data={"pin": worker.ADMIN_PIN}), 303)
+    private(client.get("/download"), 200)
+    private(client.post("/admin/sign-out", data={"csrf": csrf(client)}), 303)
+    client.set_cookie(old.key, old.value, domain=domain)
+    private(client.get("/download"), 403)
+
+
 def test_suspension_denies_all_public_routes_without_a_timer(worker, client, monkeypatch):
     monkeypatch.setattr(hosted, "read_event", lambda *args: replace(worker.EVENT, state="suspended"))
     for route in ("/", "/list", "/admin", "/download", "/static/guest.css"):

@@ -931,6 +931,8 @@ def admin():
             return render_template("admin_locked.html", admin_enabled=True, invalid_pin=True), 403
         if STORE:
             _hosted_period()
+            if _has_admin_session():
+                STORE.remove("tmp", session["admin_marker"])
             until = int(_now()) + HOSTED_SESSION_SECONDS
             session["admin_marker"] = STORE.start_admin_session(until, _now())
             session["admin_until"] = until
