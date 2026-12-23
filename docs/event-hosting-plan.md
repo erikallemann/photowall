@@ -2,6 +2,8 @@
 
 Proposed 22 December 2026. Target volume is zero to four bookings per month. No active event needs migration. Keep existing local photos, captions and indexes untouched. Use synthetic data until the isolation and recovery checks pass.
 
+**Audit on 23 December 2026.** [Phases 1–4 passed the local milestone](hosting-audit.md). Continue with synthetic data until the resource and deployment checks in phases 5 and 6 pass.
+
 **First milestone** — Run two events on the same machine. Upload the same filename to each, show different photos on their walls, export each archive, close one event and remove its folder while the other keeps working. Prove this locally before renting a server.
 
 ## Architecture
