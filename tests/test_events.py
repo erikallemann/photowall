@@ -150,6 +150,32 @@ def test_purge_fails_closed(op, damage):
     assert sentinel.read_bytes() == b"safe" and reg.exists() and config.exists() and data.exists()
 
 
+@pytest.mark.parametrize("field", ["state", "guest_until"])
+def test_purge_retries_reject_same_registry_drift_as_preview(op, field):
+    row = create(op)
+    ident = row["id"]
+    op.change("publish", ident)
+    op.change("close", ident)
+    registry, config, data = op.paths(ident)
+    entry = json.loads(registry.read_text())
+    entry[field] = "suspended" if field == "state" else row["guest_until"]
+    registry.write_text(json.dumps(entry))
+    op._now = events.utc(row["final_until"])
+    for dry in (True, False, False):
+        op.dry = dry
+        with pytest.raises(ValueError, match="Mismatched registry"):
+            op.change("purge", ident)
+        assert registry.exists() and config.exists() and data.exists()
+        status = events.report(row, op.now)
+        assert status["state"] == "purging" and status["pending"]
+        assert status["routed"] == dry
+
+    # A stopped event still reserves storage, but no longer needs a worker.
+    for reference in ("two", "three"):
+        later = create(op, reference, **hosted.rehearsal_schedule(row["final_until"]))
+        op.change("publish", later["id"])
+
+
 def test_resume_partial_purge_with_sentinel(tmp_path, monkeypatch):
     with events.Operator(tmp_path, now=NOW).locked() as op:
         a = create(op)

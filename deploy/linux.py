@@ -193,14 +193,28 @@ class Linux:
         cmd = ["runuser", "-u", "caddy", "--", "caddy"]
         config = ["--config", "/etc/caddy/Caddyfile"]
         reload = [*cmd, "reload", *config, "--address", "unix//run/caddy/admin.sock"]
+
+        def activate():
+            try:
+                run(*reload)
+            except RuntimeError:
+                # A stopped proxy has no admin socket. A running proxy that
+                # rejected the reload must instead take the rollback path.
+                try:
+                    run("systemctl", "is-active", "--quiet", "caddy.service")
+                except RuntimeError:
+                    run("systemctl", "start", "caddy.service")
+                    return
+                raise
+
         if previous == candidate:
-            run(*reload)
+            activate()
             return
         atomic(CADDY, candidate, 0, 0o644)
         try:
             run(*cmd, "validate", *config)
-            run(*reload)
+            activate()
         except Exception:
             atomic(CADDY, previous, 0, 0o644)
-            run(*reload)
+            activate()
             raise

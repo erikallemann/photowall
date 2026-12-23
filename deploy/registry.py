@@ -324,7 +324,8 @@ class Operator:
         _, credentials = self.inspect_files(row)
         changes = {}
         if verb == "publish":
-            check(sum(r["state"] == "active" and r is not row for r in self.live()) < 2,
+            check(sum(r["state"] == "active" and r is not row
+                      and (r["routed"] or self.now < utc(r["final_until"])) for r in self.live()) < 2,
                   "Two services already reserved")
             changes["state"] = "active"
         elif verb == "suspend":
@@ -429,19 +430,21 @@ class Operator:
         if not self.dry:
             if row["state"] == "creating":
                 self.prepare(row)
-            if not partial and row["state"] != "purging":
-                self.save(row, state="purging", pending=True)
+            # Expiry already schedules a retry. Preserve the recorded worker
+            # state until validation so a purge cannot mask registry drift.
             try:
                 self.routes(row, False)
             finally:
                 self.system.service(row, "stop")
+            if row["routed"]:
+                self.save(row, routed=False)
         self.system.account(row, "partial" if partial else "check")
         files, dirs = self.removal_plan(row, partial)
         if self.dry:
             return
         self.system.service(row, "remove")
         if not partial:
-            self.save(row, state="deleting", routed=False)
+            self.save(row, state="deleting", pending=True, routed=False)
         for path in files:
             path.unlink()
         for path in dirs:
@@ -474,5 +477,8 @@ def report(row, now):
     if "deleted_at" in row:
         result["state"] = "deleted"
     else:
-        result["cleanup_overdue"] = now > utc(row["final_until"]) + timedelta(hours=1)
+        final = utc(row["final_until"])
+        if now >= final and row["state"] != "deleting":
+            result.update(state="purging", pending=True)
+        result["cleanup_overdue"] = now > final + timedelta(hours=1)
     return result

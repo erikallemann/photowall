@@ -143,6 +143,11 @@ def second_boot(state):
         verify(b, "blue")
         op.reconcile()
         verify(a, "red")
+        systemctl("stop", "caddy.service")
+        op.reconcile()
+        verify(a, "red")
+        verify(b, "blue")
+        print("PASS stopped worker and Caddy recovery")
         print("PASS HTTPS isolation, rollback, same-name uploads and both ZIPs")
         op.change("suspend", a["id"])
         assert linux.CADDY.read_bytes() == baseline
