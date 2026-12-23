@@ -198,10 +198,13 @@ def gallery(seed, count, quota):
     return [large] + [photo(seed, (320, 256))] * (count - 1)
 
 
-def upload(endpoint, event, index, payload, credential=None):
+def upload(endpoint, event, index, payload, credential=None, *, label=False):
     filename = f"{event}-{index:03d}.png"
+    # Hosted workers replace filenames. Carry the fixture identity separately.
+    caption = (f'--{BOUNDARY}\r\nContent-Disposition: form-data; name="caption"\r\n\r\n'
+               f'{filename}\r\n') if label else ""
     body = (
-        f'--{BOUNDARY}\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+        f'{caption}--{BOUNDARY}\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\n'
         'Content-Type: image/png\r\n\r\n'
     ).encode() + payload + f"\r\n--{BOUNDARY}--\r\n".encode()
     return endpoint.request(
@@ -236,18 +239,24 @@ def run_workload(endpoints, count, quota=False, guest_clients=25, organizer_only
     photos = {event: gallery(i, count, quota) for i, event in enumerate(events)}
     stop = Event()
 
+    def fixture(event, item):
+        if organizer_only_zip:
+            return item["cap"]
+        return event + "-" + item["name"].rsplit(f"-{event}-", 1)[1]
+
     def poll(event, limit):
         samples = []
         while not stop.is_set():
             items, seconds = list_items(endpoints[event], limit)
-            assert all(f"-{event}-" in item["name"] for item in items)
+            assert all(fixture(event, item).startswith(event + "-") for item in items)
             samples.append(seconds)
             stop.wait(0.5)
         return samples
 
     def guest(event, guest_index):
         return [
-            (expect(201, upload(endpoints[event], event, index, photos[event][index]))[1],
+            (expect(201, upload(endpoints[event], event, index, photos[event][index],
+                                label=organizer_only_zip))[1],
              time.monotonic())
             for index in range(guest_index, count, guest_clients)
         ]
@@ -261,13 +270,14 @@ def run_workload(endpoints, count, quota=False, guest_clients=25, organizer_only
             observed_after_s = time.monotonic() - max(ack for _, ack in observations)
             for event, items in lists.items():
                 assert len(items) == count, (event, len(items), count)
-                assert {name["name"].rsplit(f"-{event}-", 1)[1] for name in items} == {
-                    f"{i:03d}.png" for i in range(count)
+                assert {fixture(event, item) for item in items} == {
+                    f"{event}-{i:03d}.png" for i in range(count)
                 }
             zips = {}
             for event in events:
                 endpoint = endpoints[event]
-                mine = next(item for item in lists[event] if item["name"].endswith("-000.png"))
+                by_fixture = {fixture(event, item): item for item in lists[event]}
+                mine = by_fixture[f"{event}-000.png"]
                 for other in endpoints.keys() - {event}:
                     wrong_pins = endpoints[other].pins
                     theirs = lists[other][0]
@@ -299,10 +309,10 @@ def run_workload(endpoints, count, quota=False, guest_clients=25, organizer_only
                     }
                     with ZipFile(archive) as zipped:
                         assert set(zipped.namelist()) == {"index.html", *(item["name"] for item in lists[event])}
-                        for info in zipped.infolist():
-                            if info.filename != "index.html":
-                                index = int(info.filename.rsplit("-", 1)[1].removesuffix(".png"))
-                                assert zipped.read(info) == photos[event][index], info.filename
+                        assert len(zipped.infolist()) == count + 1
+                        for index, expected in enumerate(photos[event]):
+                            name = by_fixture[f"{event}-{index:03d}.png"]["name"]
+                            assert zipped.read(name) == expected, name
         finally:
             stop.set()
         poll_samples = [seconds for task in polls for seconds in task.result()]

@@ -34,6 +34,7 @@ def test_single_event_rehearsal(monkeypatch, capsys, organizer_only):
         monkeypatch.setenv(f"PW_ALPHA_{role.upper()}_PIN", role)
     monkeypatch.setattr(staging, "gallery", lambda seed, count, quota: [b"one", b"two"])
     files = {}
+    captions = {}
     downloads = []
 
     def request(endpoint, method, path, *, role=None, credential=None, body=None, output=None, **kwargs):
@@ -43,12 +44,16 @@ def test_single_event_rehearsal(monkeypatch, capsys, organizer_only):
         if not role or credential is not None or (organizer_only and path == "/download" and role == "View"):
             return staging.RequestResult(403, b"", 0)
         if path.startswith("/list?"):
-            items = [{"name": name, "url": "/" + name} for name in list(files)]
+            items = [{"name": name, "url": "/" + name, "cap": captions.get(name, "")}
+                     for name in list(files)]
             return staging.RequestResult(200, json.dumps({"items": items}).encode(), 0)
         if path == "/upload":
             assert method == "POST" and role == "Upload"
             name = body.split(b'filename="')[1].split(b'"')[0].decode()
-            files["test-" + name] = body.split(b"\r\n\r\n")[1].split(b"\r\n")[0]
+            stored = staging.uuid4().hex + ".png" if organizer_only else "test-" + name
+            if b'name="caption"' in body:
+                captions[stored] = body.split(b'name="caption"\r\n\r\n')[1].split(b"\r\n")[0].decode()
+            files[stored] = body.split(b'Content-Type: image/png\r\n\r\n')[1].split(b"\r\n")[0]
             return staging.RequestResult(201, b"", 0)
         if path == "/download":
             with staging.ZipFile(output, "w") as archive:
