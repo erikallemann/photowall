@@ -25,7 +25,7 @@
       </label>
       <p id="photo-formats" class="muted">
         {{ t('JPG, PNG, GIF or WebP · Up to 10 MB per photo') }}
-        <span>{{ t('You’ll need the upload PIN.') }}</span>
+        {% if upload_pin_required and not upload_csrf %}<span>{{ t('You’ll need the upload PIN.') }}</span>{% endif %}
       </p>
     </div>
     <div aria-live="polite"><ul id="selectionIssues" class="upload-issues" hidden></ul></div>

@@ -701,7 +701,9 @@ def test_uploads_require_a_writable_local_library(upload_client, monkeypatch, tm
 
 
 def test_upload_pin_is_required_only_when_configured(upload_client, monkeypatch):
+    assert "You’ll need the upload PIN." not in upload_client.get("/").text
     monkeypatch.setattr(photowall, "UPLOAD_PIN", "uploader")
+    assert "You’ll need the upload PIN." in upload_client.get("/").text
     photo = _small_jpeg_bytes()
 
     assert _upload_photo(upload_client, photo).status_code == 403
@@ -732,6 +734,7 @@ def test_upload_pin_unlocks_browser_session_with_csrf_protection(upload_client, 
     assert "Cookie" in page.vary
     assert f'data-upload-csrf="{token}"' in page.get_data(as_text=True)
     assert '<div id="uploadPinField" hidden>' in page.get_data(as_text=True)
+    assert "You’ll need the upload PIN." not in page.text
 
     headers = {"X-Upload-CSRF-Token": token}
     assert _upload_photo(upload_client, photo).status_code == 403
